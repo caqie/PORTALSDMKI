@@ -12,7 +12,8 @@ import {
   getPenilaianPerilakuDoc,
   getHasilKerjaDoc,
   getPenugasanPenilaiList,
-  getMasterPeriods
+  getMasterPeriods,
+  isSameNip
 } from '../../../services/pppkPenilaianModuleService';
 
 interface PPPKHasilPenilaianTabProps {
@@ -90,36 +91,56 @@ export const PPPKHasilPenilaianTab: React.FC<PPPKHasilPenilaianTabProps> = ({
   const periodAssignments = useMemo(() => {
     const list = effectiveAssignments || [];
     if (!effectivePeriod) return list;
-    const filtered = list.filter(a => a && a.periodeId === effectivePeriod.id);
-    return filtered.length > 0 ? filtered : list;
+    return list.filter(a => a && a.periodeId === effectivePeriod.id);
   }, [effectiveAssignments, effectivePeriod]);
 
+  const isPppkRole = activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK';
   const targetSelectedId = preselectedAssignmentId || selectedAssignmentId;
 
-  // Find target assignment
-  const defaultAssign = useMemo(() => {
+  const selectableAssignments = useMemo(() => {
     const list = periodAssignments || [];
+    if (isPppkRole) {
+      return activePegawai
+        ? list.filter(a => a && (isSameNip(a.pppkDinilaiId, activePegawai.nip) || isSameNip(a.pppkNip, activePegawai.nip)))
+        : [];
+    }
+    if (activeRole === 'PEJABAT_PENILAI') {
+      return activePegawai
+        ? list.filter(a => a && (isSameNip(a.pejabatPenilaiId, activePegawai.nip) || isSameNip(a.pejabatPenilaiNip, activePegawai.nip)))
+        : [];
+    }
+    return list;
+  }, [periodAssignments, isPppkRole, activeRole, activePegawai]);
+
+  // Find target assignment (STRICT: never fall back to another employee for PPPK_DINILAI / PPPK)
+  const defaultAssign = useMemo(() => {
+    if (isPppkRole) {
+      return selectableAssignments[0];
+    }
     if (targetSelectedId) {
-      return list.find(a => a && a.id === targetSelectedId) || list[0];
+      return selectableAssignments.find(a => a && a.id === targetSelectedId) || selectableAssignments[0];
     }
-    if (activeRole === 'PPPK_DINILAI' && activePegawai) {
-      return list.find(a => a && a.pppkDinilaiId === activePegawai.nip) || list[0];
-    }
-    return list[0];
-  }, [periodAssignments, targetSelectedId, activeRole, activePegawai]);
+    return selectableAssignments[0];
+  }, [selectableAssignments, targetSelectedId, isPppkRole]);
 
   const [currentAssignId, setCurrentAssignId] = useState<string>(defaultAssign?.id || '');
 
   React.useEffect(() => {
-    if (defaultAssign?.id && !currentAssignId) {
-      setCurrentAssignId(defaultAssign.id);
+    if (isPppkRole) {
+      setCurrentAssignId(defaultAssign?.id || '');
+      return;
     }
-  }, [defaultAssign?.id]);
+    if (targetSelectedId && selectableAssignments.some(a => a.id === targetSelectedId)) {
+      setCurrentAssignId(targetSelectedId);
+    } else if (!selectableAssignments.some(a => a.id === currentAssignId)) {
+      setCurrentAssignId(defaultAssign?.id || '');
+    }
+  }, [defaultAssign?.id, targetSelectedId, isPppkRole, activePegawai?.nip, effectivePeriod?.id, selectableAssignments]);
 
   const activeAssignment = useMemo(() => {
-    const list = periodAssignments || [];
-    return list.find(a => a && a.id === currentAssignId) || defaultAssign;
-  }, [periodAssignments, currentAssignId, defaultAssign]);
+    if (isPppkRole) return defaultAssign;
+    return selectableAssignments.find(a => a && a.id === currentAssignId) || defaultAssign;
+  }, [selectableAssignments, currentAssignId, defaultAssign, isPppkRole]);
 
   // Calculate or load current evaluation doc
   const [evalDoc, setEvalDoc] = useState<PPPKEvaluasiAkhirDoc | undefined>(() => {
@@ -130,14 +151,17 @@ export const PPPKHasilPenilaianTab: React.FC<PPPKHasilPenilaianTabProps> = ({
     }
   });
 
-  // Keep in sync
+  // Keep in sync (explicitly clear when activeAssignment is undefined)
   React.useEffect(() => {
     if (activeAssignment) {
       try {
         setEvalDoc(calculateEvaluasiAkhir(activeAssignment.id));
       } catch (e) {
         console.error(e);
+        setEvalDoc(undefined);
       }
+    } else {
+      setEvalDoc(undefined);
     }
   }, [activeAssignment?.id]);
 
@@ -199,18 +223,18 @@ export const PPPKHasilPenilaianTab: React.FC<PPPKHasilPenilaianTabProps> = ({
             Lembar Hasil Penilaian Kinerja PPPK
           </h3>
           <p className="text-xs text-slate-600">
-            Subjek: <strong className="text-slate-900">{activeAssignment?.pppkNama}</strong> | Periode {effectivePeriod?.semester} {effectivePeriod?.year}
+            Subjek: <strong className="text-slate-900">{activeAssignment?.pppkNama || activePegawai?.nama || '-'}</strong> | Periode {effectivePeriod?.semester} {effectivePeriod?.year}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {periodAssignments.length > 1 && (
+          {(activeRole === 'ADMIN' || activeRole === 'PEJABAT_PENILAI') && selectableAssignments.length > 1 && (
             <select
               value={currentAssignId}
               onChange={(e) => setCurrentAssignId(e.target.value)}
               className="px-3 py-2 bg-slate-50 rounded-xl border border-slate-300 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-blue-500"
             >
-              {periodAssignments.map(a => (
+              {selectableAssignments.map(a => (
                 <option key={a.id} value={a.id}>
                   {a.pppkNama} ({a.status})
                 </option>
@@ -218,15 +242,47 @@ export const PPPKHasilPenilaianTab: React.FC<PPPKHasilPenilaianTabProps> = ({
             </select>
           )}
 
-          <button
-            onClick={() => handleNavigateFinal(activeAssignment?.id)}
-            className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-black text-white font-black text-xs transition-all flex items-center gap-1.5 shadow"
-          >
-            <i className="bi bi-shield-check"></i>
-            Ke Panel Finalisasi &rarr;
-          </button>
+          {(activeRole === 'ADMIN' || activeRole === 'PEJABAT_PENILAI') && activeAssignment && (
+            <button
+              onClick={() => handleNavigateFinal(activeAssignment?.id)}
+              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-black text-white font-black text-xs transition-all flex items-center gap-1.5 shadow cursor-pointer"
+            >
+              <i className="bi bi-shield-check"></i>
+              Ke Panel Finalisasi &rarr;
+            </button>
+          )}
         </div>
       </div>
+
+      {(!activeAssignment || !evalDoc) && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-8 text-center space-y-4">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-2xl">
+            <i className="bi bi-award"></i>
+          </div>
+          <div className="space-y-1 max-w-md mx-auto">
+            <h4 className="text-base font-black text-slate-900">
+              {isPppkRole
+                ? `Hasil Evaluasi ${activePegawai?.nama || 'Anda'} Belum Tersedia`
+                : 'Belum Ada Penugasan Evaluasi pada Periode Ini'}
+            </h4>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              {isPppkRole
+                ? `Anda belum memiliki penugasan Pejabat Penilai / Tim 360° yang aktif untuk ${effectivePeriod?.name || 'periode ini'}. Silakan pilih atau usulkan Pejabat Penilai / Atasan Langsung terlebih dahulu.`
+                : 'Belum ada pegawai PPPK yang ditugaskan dalam periode ini.'}
+            </p>
+          </div>
+          {isPppkRole && onNavigateTab && (
+            <button
+              type="button"
+              onClick={() => onNavigateTab('penetapan-penilai')}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shadow-md shadow-indigo-900/20 cursor-pointer"
+            >
+              <i className="bi bi-person-check-fill"></i>
+              Pilih / Lihat Pejabat Penilai &rarr;
+            </button>
+          )}
+        </div>
+      )}
 
       {evalDoc && (
         <>

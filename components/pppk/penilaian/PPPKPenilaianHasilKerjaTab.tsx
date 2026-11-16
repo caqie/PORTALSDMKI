@@ -12,7 +12,9 @@ import {
   getHasilKerjaDoc,
   saveHasilKerjaDoc,
   getPenugasanPenilaiList,
-  getMasterPeriods
+  getMasterPeriods,
+  isSameNip,
+  normalizeNipDigits
 } from '../../../services/pppkPenilaianModuleService';
 
 interface PPPKPenilaianHasilKerjaTabProps {
@@ -68,49 +70,80 @@ export const PPPKPenilaianHasilKerjaTab: React.FC<PPPKPenilaianHasilKerjaTabProp
   const periodAssignments = useMemo(() => {
     const list = effectiveAssignments || [];
     if (!effectivePeriod) return list;
-    const filtered = list.filter(a => a && a.periodeId === effectivePeriod.id);
-    return filtered.length > 0 ? filtered : list;
+    return list.filter(a => a && a.periodeId === effectivePeriod.id);
   }, [effectiveAssignments, effectivePeriod]);
 
+  const isPppkRole = activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK';
   const targetSelectedId = preselectedAssignmentId || selectedAssignmentId;
 
-  // Find target assignment
-  const defaultAssign = useMemo(() => {
+  const selectableAssignments = useMemo(() => {
     const list = periodAssignments || [];
-    if (activeRole === 'PPPK_DINILAI' && activePegawai) {
-      return list.find(a => a && a.pppkDinilaiId === activePegawai.nip) || list[0];
+    if (isPppkRole) {
+      return activePegawai
+        ? list.filter(a => a && (isSameNip(a.pppkDinilaiId, activePegawai.nip) || isSameNip(a.pppkNip, activePegawai.nip)))
+        : [];
+    }
+    if (activeRole === 'PEJABAT_PENILAI') {
+      return activePegawai
+        ? list.filter(a => a && (isSameNip(a.pejabatPenilaiId, activePegawai.nip) || isSameNip(a.pejabatPenilaiNip, activePegawai.nip)))
+        : [];
+    }
+    return list;
+  }, [periodAssignments, isPppkRole, activeRole, activePegawai]);
+
+  // Find target assignment (STRICT: NEVER fall back to another employee for PPPK_DINILAI / PPPK)
+  const defaultAssign = useMemo(() => {
+    if (isPppkRole) {
+      return selectableAssignments[0];
     }
     if (targetSelectedId) {
-      return list.find(a => a && a.id === targetSelectedId) || list[0];
+      return selectableAssignments.find(a => a && a.id === targetSelectedId) || selectableAssignments[0];
     }
-    return list[0];
-  }, [periodAssignments, activeRole, activePegawai, targetSelectedId]);
+    return selectableAssignments[0];
+  }, [selectableAssignments, isPppkRole, targetSelectedId]);
 
   const [currentAssignId, setCurrentAssignId] = useState<string>(defaultAssign?.id || '');
 
-  // Keep currentAssignId in sync when defaultAssign or targetSelectedId changes
+  // Keep currentAssignId in sync when role, employee, period, or preselected assignment changes
   React.useEffect(() => {
-    if (defaultAssign?.id && !currentAssignId) {
-      setCurrentAssignId(defaultAssign.id);
+    if (isPppkRole) {
+      setCurrentAssignId(defaultAssign?.id || '');
+      return;
     }
-  }, [defaultAssign?.id]);
+    if (targetSelectedId && selectableAssignments.some(a => a.id === targetSelectedId)) {
+      setCurrentAssignId(targetSelectedId);
+    } else if (!selectableAssignments.some(a => a.id === currentAssignId)) {
+      setCurrentAssignId(defaultAssign?.id || '');
+    }
+  }, [defaultAssign?.id, targetSelectedId, isPppkRole, activePegawai?.nip, effectivePeriod?.id, selectableAssignments]);
 
   const activeAssignment = useMemo(() => {
-    const list = periodAssignments || [];
-    return list.find(a => a && a.id === currentAssignId) || defaultAssign;
-  }, [periodAssignments, currentAssignId, defaultAssign]);
+    if (isPppkRole) return defaultAssign;
+    return selectableAssignments.find(a => a && a.id === currentAssignId) || defaultAssign;
+  }, [selectableAssignments, currentAssignId, defaultAssign, isPppkRole]);
+
+  // Personal or assignment-scoped document key
+  const effectiveDocKey = useMemo(() => {
+    if (activeAssignment) return activeAssignment.id;
+    if (isPppkRole && activePegawai) {
+      return `SELF::${effectivePeriod?.id || 'PERIOD-2026-I'}::${normalizeNipDigits(activePegawai.nip)}`;
+    }
+    return '';
+  }, [activeAssignment, isPppkRole, activePegawai, effectivePeriod?.id]);
 
   // Document state
   const [doc, setDoc] = useState<PPPKPenilaianHasilKerjaDoc | undefined>(() => {
-    return activeAssignment ? getHasilKerjaDoc(activeAssignment.id) : undefined;
+    return effectiveDocKey ? getHasilKerjaDoc(effectiveDocKey) : undefined;
   });
 
-  // Keep synced if activeAssignment changes
+  // Keep synced if effectiveDocKey changes
   React.useEffect(() => {
-    if (activeAssignment) {
-      setDoc(getHasilKerjaDoc(activeAssignment.id));
+    if (effectiveDocKey) {
+      setDoc(getHasilKerjaDoc(effectiveDocKey));
+    } else {
+      setDoc(undefined);
     }
-  }, [activeAssignment?.id]);
+  }, [effectiveDocKey]);
 
   // Check if finalized/locked
   const isLocked = activeAssignment?.status === 'FINAL';
@@ -124,7 +157,7 @@ export const PPPKPenilaianHasilKerjaTab: React.FC<PPPKPenilaianHasilKerjaTabProp
   // Handle Add RHK
   const handleAddRhk = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!doc || !activeAssignment) return;
+    if (!doc) return;
     if (!newRhkText.trim()) {
       safeShowToast('Deskripsi Rencana Hasil Kerja wajib diisi.', 'error');
       return;
@@ -260,19 +293,19 @@ export const PPPKPenilaianHasilKerjaTab: React.FC<PPPKPenilaianHasilKerjaTabProp
             Penilaian Hasil Kerja PPPK
           </h3>
           <p className="text-xs text-slate-600">
-            Subjek: <strong className="text-slate-900">{activeAssignment?.pppkNama}</strong> (NIP. {activeAssignment?.pppkNip}) | Pejabat Penilai: <strong className="text-blue-900">{activeAssignment?.pejabatPenilaiNama}</strong>
+            Subjek: <strong className="text-slate-900">{activeAssignment?.pppkNama || activePegawai?.nama || '-'}</strong> (NIP. {activeAssignment?.pppkNip || activePegawai?.nip || '-'}) | Pejabat Penilai: <strong className="text-blue-900">{activeAssignment?.pejabatPenilaiNama || 'Belum Ditetapkan'}</strong>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Subjek Selector for Admin/Pejabat */}
-          {(activeRole === 'ADMIN' || activeRole === 'PEJABAT_PENILAI') && periodAssignments.length > 1 && (
+          {(activeRole === 'ADMIN' || activeRole === 'PEJABAT_PENILAI') && selectableAssignments.length > 1 && (
             <select
               value={currentAssignId}
               onChange={(e) => setCurrentAssignId(e.target.value)}
               className="px-3 py-2 bg-slate-50 rounded-xl border border-slate-300 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-cyan-500"
             >
-              {periodAssignments.map(a => (
+              {selectableAssignments.map(a => (
                 <option key={a.id} value={a.id}>
                   {a.pppkNama}
                 </option>
@@ -280,12 +313,12 @@ export const PPPKPenilaianHasilKerjaTab: React.FC<PPPKPenilaianHasilKerjaTabProp
             </select>
           )}
 
-          {!isLocked && (
+          {!isLocked && doc && (
             <>
               <button
                 type="button"
                 onClick={() => setIsAddRhkOpen(true)}
-                className="px-3.5 py-2 rounded-xl bg-cyan-50 text-cyan-800 hover:bg-cyan-100 font-bold text-xs border border-cyan-200 transition-all flex items-center gap-1.5"
+                className="px-3.5 py-2 rounded-xl bg-cyan-50 text-cyan-800 hover:bg-cyan-100 font-bold text-xs border border-cyan-200 transition-all flex items-center gap-1.5 cursor-pointer"
               >
                 <i className="bi bi-plus-circle-fill text-cyan-600"></i>
                 Tambah RHK
@@ -293,7 +326,7 @@ export const PPPKPenilaianHasilKerjaTab: React.FC<PPPKPenilaianHasilKerjaTabProp
               <button
                 type="button"
                 onClick={handleSaveDoc}
-                className="px-4 py-2 rounded-xl bg-cyan-600 text-white hover:bg-cyan-700 font-black text-xs transition-all shadow-md shadow-cyan-900/20 flex items-center gap-1.5"
+                className="px-4 py-2 rounded-xl bg-cyan-600 text-white hover:bg-cyan-700 font-black text-xs transition-all shadow-md shadow-cyan-900/20 flex items-center gap-1.5 cursor-pointer"
               >
                 <i className="bi bi-save-fill"></i>
                 Simpan & Hitung Rating
@@ -302,6 +335,19 @@ export const PPPKPenilaianHasilKerjaTab: React.FC<PPPKPenilaianHasilKerjaTabProp
           )}
         </div>
       </div>
+
+      {/* Info alert when PPPK hasn't proposed/received an evaluator yet for this period */}
+      {isPppkRole && !activeAssignment && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-900">
+          <i className="bi bi-info-circle-fill text-amber-600 text-lg shrink-0 mt-0.5"></i>
+          <div>
+            <div className="font-black text-amber-950">Pejabat Penilai / Atasan Langsung Belum Ditetapkan</div>
+            <p className="mt-0.5 text-amber-800">
+              Anda tetap dapat menyusun butir Rencana Hasil Kerja (RHK) & mengunggah bukti dukung pribadi Anda di bawah ini. Silakan buka menu <strong>Pejabat Penilai & Atasan</strong> di sidebar untuk memilih/mengusulkan atasan langsung Anda.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Summary Rating Banner */}
       {doc && (
@@ -353,7 +399,31 @@ export const PPPKPenilaianHasilKerjaTab: React.FC<PPPKPenilaianHasilKerjaTabProp
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {doc?.items.map(item => (
+              {(!doc || doc.items.length === 0) ? (
+                <tr>
+                  <td colSpan={8} className="py-10 px-4 text-center text-slate-500">
+                    <div className="space-y-2">
+                      <i className="bi bi-journal-plus text-3xl text-slate-300 block"></i>
+                      <div className="font-bold text-slate-700">
+                        {doc
+                          ? `Belum ada butir Rencana Hasil Kerja (RHK) untuk ${activeAssignment?.pppkNama || activePegawai?.nama || 'pegawai ini'}.`
+                          : 'Belum ada penugasan pegawai PPPK pada periode ini.'}
+                      </div>
+                      {!isLocked && doc && (
+                        <button
+                          type="button"
+                          onClick={() => setIsAddRhkOpen(true)}
+                          className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-xs cursor-pointer"
+                        >
+                          <i className="bi bi-plus-circle"></i>
+                          Tambah RHK Pertama
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                doc.items.map(item => (
                 <tr key={item.id} className="hover:bg-slate-50">
                   <td className="py-3 px-3 text-center font-bold text-slate-500">{item.no}</td>
                   
@@ -510,7 +580,8 @@ export const PPPKPenilaianHasilKerjaTab: React.FC<PPPKPenilaianHasilKerjaTabProp
                     </td>
                   )}
                 </tr>
-              ))}
+              ))
+              )}
             </tbody>
           </table>
         </div>

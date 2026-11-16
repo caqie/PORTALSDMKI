@@ -11,7 +11,9 @@ import {
   saveAbsensiDetailRows,
   calculateNilaiKehadiranFromAlfa,
   updateAbsensiDetailRow,
-  deleteAbsensiDetailRow
+  deleteAbsensiDetailRow,
+  isSameNip,
+  normalizeNipDigits
 } from '../../../services/pppkPenilaianModuleService';
 import { parsePresensiFilesForPPPK } from '../../../services/pppkPresensiParserService';
 
@@ -155,13 +157,38 @@ export const PPPKPenilaianKehadiranTab: React.FC<PPPKPenilaianKehadiranTabProps>
     safeShowToast(`Data presensi untuk ${deleteRowTarget.nama} berhasil dihapus.`, 'success');
   };
 
-  // Filtered rows
+  const isPppkRole = activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK';
+
+  // Scope rows strictly by role
+  const roleScopedRows = useMemo(() => {
+    if (isPppkRole) {
+      if (!activePegawai) return [];
+      return rows.filter(r => isSameNip(r.nip, activePegawai.nip));
+    }
+    if (activeRole === 'PEJABAT_PENILAI') {
+      if (!activePegawai) return [];
+      const activePid = selectedPeriod?.id || selectedPeriodId;
+      const myAssigns = (assignments || []).filter(a =>
+        a &&
+        (!activePid || a.periodeId === activePid) &&
+        (isSameNip(a.pejabatPenilaiId, activePegawai.nip) || isSameNip(a.pejabatPenilaiNip, activePegawai.nip))
+      );
+      const allowedNips = new Set(myAssigns.map(a => normalizeNipDigits(a.pppkDinilaiId || a.pppkNip)).filter(Boolean));
+      return rows.filter(r => allowedNips.has(normalizeNipDigits(r.nip)));
+    }
+    return rows;
+  }, [rows, isPppkRole, activeRole, activePegawai, assignments, selectedPeriod?.id, selectedPeriodId]);
+
+  // Filtered rows (search applies for Admin / Pejabat Penilai)
   const filteredRows = useMemo(() => {
-    return rows.filter(r =>
-      r.nama.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      r.nip.includes(searchQuery)
+    if (isPppkRole) return roleScopedRows;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return roleScopedRows;
+    return roleScopedRows.filter(r =>
+      (r.nama || '').toLowerCase().includes(q) ||
+      (r.nip || '').toLowerCase().includes(q)
     );
-  }, [rows, searchQuery]);
+  }, [roleScopedRows, searchQuery, isPppkRole]);
 
   // Handle actual parsing of uploaded presensi files (.pdf, .xlsx, .xls, .csv)
   const handleFilesProcess = async (filesList: FileList | File[]) => {
@@ -598,16 +625,20 @@ export const PPPKPenilaianKehadiranTab: React.FC<PPPKPenilaianKehadiranTabProps>
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <h4 className="text-sm font-black text-slate-800">
-            Rekapitulasi Kehadiran Pegawai PPPK Periode {selectedPeriod?.semester} {selectedPeriod?.year}
+            {isPppkRole
+              ? `Rekapitulasi Kehadiran Saya (${activePegawai?.nama || '-'}) — Periode ${selectedPeriod?.semester || ''} ${selectedPeriod?.year || ''}`
+              : `Rekapitulasi Kehadiran Pegawai PPPK Periode ${selectedPeriod?.semester || ''} ${selectedPeriod?.year || ''}`}
           </h4>
 
-          <input
-            type="text"
-            placeholder="Cari Nama / NIP..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 w-52"
-          />
+          {!isPppkRole && (
+            <input
+              type="text"
+              placeholder="Cari Nama / NIP..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 w-52"
+            />
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -631,7 +662,28 @@ export const PPPKPenilaianKehadiranTab: React.FC<PPPKPenilaianKehadiranTabProps>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {filteredRows.map((r, idx) => (
+              {filteredRows.length === 0 ? (
+                <tr>
+                  <td colSpan={activeRole === 'ADMIN' || activeRole === 'PEJABAT_PENILAI' ? 12 : 11} className="py-10 px-4 text-center text-slate-500">
+                    <div className="space-y-1.5">
+                      <i className="bi bi-calendar-x text-2xl text-slate-300 block"></i>
+                      <div className="font-bold text-slate-700">
+                        {isPppkRole
+                          ? `Data rekapitulasi kehadiran untuk ${activePegawai?.nama || 'akun Anda'} (NIP ${activePegawai?.nip || '-'}) belum tersedia pada periode ini.`
+                          : activeRole === 'PEJABAT_PENILAI'
+                          ? 'Belum ada data kehadiran untuk PPPK yang menjadi bimbingan Anda pada periode ini.'
+                          : 'Tidak ada data presensi yang sesuai filter pencarian.'}
+                      </div>
+                      {isPppkRole && (
+                        <p className="text-[11px] text-slate-400">
+                          Data kehadiran akan muncul otomatis setelah Admin SDM mengunggah rekap presensi resmi dari mesin presensi DJKI.
+                        </p>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                filteredRows.map((r, idx) => (
                 <tr key={r.id} className="hover:bg-slate-50">
                   <td className="py-3 px-3 text-center font-bold text-slate-500">{idx + 1}</td>
                   <td className="py-3 px-4">
@@ -698,7 +750,8 @@ export const PPPKPenilaianKehadiranTab: React.FC<PPPKPenilaianKehadiranTabProps>
                     </td>
                   )}
                 </tr>
-              ))}
+              ))
+              )}
             </tbody>
           </table>
         </div>

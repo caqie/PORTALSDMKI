@@ -96,6 +96,18 @@ export const safePppkModuleGetItem = (key: string): string | null => {
   return pppkModuleMemoryStore.get(key) || null;
 };
 
+export const normalizeNipDigits = (nip?: string | null): string => {
+  if (!nip) return '';
+  const digits = String(nip).replace(/\D/g, '');
+  return digits || String(nip).trim().toLowerCase();
+};
+
+export const isSameNip = (a?: string | null, b?: string | null): boolean => {
+  const na = normalizeNipDigits(a);
+  const nb = normalizeNipDigits(b);
+  return Boolean(na && nb && na === nb);
+};
+
 // ============================================================
 // 1. MASTER 28 PERTANYAAN BERAKHLAK (7 ASPEK X 4 PERTANYAAN)
 // ============================================================
@@ -716,18 +728,27 @@ export function usulkanPejabatPenilai(
   jenisPejabat: 'KETUA_TIM_KERJA' | 'PEJABAT_MANAJERIAL',
   pejabatPegawai: Pegawai,
   userId: string,
-  userName: string
+  userName: string,
+  atasanPejabat?: Pegawai
 ): PPPKPenugasanPenilai {
-  const id = `ASSIGN-${year}-${semester}-${pppkUser.nip}`;
+  const cleanPppkNip = (pppkUser.nip || '').replace(/\D/g, '') || pppkUser.nip;
+  const id = `ASSIGN-${year}-${semester}-${cleanPppkNip}`;
   const list = getPenugasanPenilaiList();
-  const existing = list.find(a => a.id === id);
+  const existing = list.find(a =>
+    a.id === id ||
+    (a.periodeId === periodeId && (isSameNip(a.pppkDinilaiId, pppkUser.nip) || isSameNip(a.pppkNip, pppkUser.nip)))
+  );
 
   if (existing && (existing.status === 'DISETUJUI' || existing.status === 'DALAM_PENILAIAN' || existing.status === 'FINAL')) {
     throw new Error('Penetapan Pejabat Penilai untuk periode ini telah disetujui dan terkunci.');
   }
 
+  if (isSameNip(pejabatPegawai.nip, pppkUser.nip)) {
+    throw new Error('Anda tidak dapat memilih diri sendiri sebagai Pejabat Penilai.');
+  }
+
   const assignment: PPPKPenugasanPenilai = {
-    id,
+    id: existing?.id || id,
     periodeId,
     year,
     semester,
@@ -746,6 +767,13 @@ export function usulkanPejabatPenilai(
     pejabatPenilaiUnit: pejabatPegawai.unitKerja,
     pejabatPenilaiPangkat: pejabatPegawai.pangkat || 'Pembina (IV/a)',
 
+    atasanPejabatPenilaiId: atasanPejabat ? atasanPejabat.nip : existing?.atasanPejabatPenilaiId,
+    atasanPejabatPenilaiNama: atasanPejabat ? atasanPejabat.nama : existing?.atasanPejabatPenilaiNama,
+    atasanPejabatPenilaiNip: atasanPejabat ? atasanPejabat.nip : existing?.atasanPejabatPenilaiNip,
+    atasanPejabatPenilaiJabatan: atasanPejabat ? atasanPejabat.jabatan : existing?.atasanPejabatPenilaiJabatan,
+    atasanPejabatPenilaiPangkat: atasanPejabat ? atasanPejabat.pangkat : existing?.atasanPejabatPenilaiPangkat,
+    atasanPejabatPenilaiUnit: atasanPejabat ? atasanPejabat.unitKerja : existing?.atasanPejabatPenilaiUnit,
+
     rekanPnsId: existing?.rekanPnsId,
     rekanPnsNama: existing?.rekanPnsNama,
     rekanPnsNip: existing?.rekanPnsNip,
@@ -758,6 +786,7 @@ export function usulkanPejabatPenilai(
     rekanPppkJabatan: existing?.rekanPppkJabatan,
     rekanPppkUnit: existing?.rekanPppkUnit,
 
+    catatanVerifikasiAdmin: undefined,
     status: 'MENUNGGU_VERIFIKASI',
     createdAt: existing?.createdAt || new Date().toLocaleString('id-ID'),
     createdBy: existing?.createdBy || userName,
@@ -1039,6 +1068,28 @@ function createDefaultHasilKerjaDraft(penugasanId: string): PPPKPenilaianHasilKe
   const assignments = getPenugasanPenilaiList();
   const assign = assignments.find(a => a.id === penugasanId);
   const now = new Date().toLocaleString('id-ID');
+
+  // If this is a personal draft without an assignment yet (or non-Christia fresh assignment),
+  // keep items clean/empty unless it's the original seeded demo assignment
+  const isSeededDemo = Boolean(assign && assign.id === `ASSIGN-2026-I-${assign.pppkNip}` && assign.pppkNama.toLowerCase().includes('christia'));
+
+  if (!assign || !isSeededDemo) {
+    const parts = penugasanId.startsWith('SELF-') ? penugasanId.split('::') : [];
+    const draftPeriodeId = assign?.periodeId || parts[1] || 'PERIOD-2026-I';
+    const draftPppkId = assign?.pppkDinilaiId || parts[2] || '';
+
+    return {
+      id: `HK-${penugasanId}`,
+      penugasanId,
+      periodeId: draftPeriodeId,
+      pppkId: draftPppkId,
+      items: [],
+      ratingHasilKerjaFinal: 'SESUAI EKSPEKTASI',
+      status: 'DRAFT',
+      createdAt: now,
+      updatedAt: now
+    };
+  }
 
   const defaultItems: PPPKRhkItem[] = [
     {
@@ -1452,7 +1503,7 @@ export function calculateEvaluasiAkhir(penugasanId: string): PPPKEvaluasiAkhirDo
 
   // Kehadiran (Analisis Alfa)
   const attRows = getAbsensiDetailRows();
-  const att = attRows.find(r => r.nip === assign.pppkDinilaiId);
+  const att = attRows.find(r => isSameNip(r.nip, assign.pppkDinilaiId) || isSameNip(r.nip, assign.pppkNip));
   const alfaCount = att?.alfa ?? 0;
   const { skor: nilaiKehadiran, kategori: kategoriKehadiran } = calculateAlfaScore(alfaCount);
 
@@ -1650,7 +1701,7 @@ export function validateFinalization(penugasanId: string): {
 
   // 5. Presensi Kehadiran
   const attRows = getAbsensiDetailRows();
-  const att = attRows.find(r => r.nip === assign.pppkDinilaiId);
+  const att = attRows.find(r => isSameNip(r.nip, assign.pppkDinilaiId) || isSameNip(r.nip, assign.pppkNip));
   if (!att) {
     warnings.push('Data presensi tidak ditemukan pada import terkini (default alfa 0 akan digunakan).');
   }

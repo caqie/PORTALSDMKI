@@ -36,7 +36,8 @@ import {
   getPenugasanPenilaiList,
   getMasterPeriodePenilaian,
   saveMasterPeriodePenilaian,
-  deleteMasterPeriodePenilaian
+  deleteMasterPeriodePenilaian,
+  isSameNip
 } from '../../services/pppkPenilaianModuleService';
 
 // Layout & Login
@@ -161,8 +162,8 @@ export const EvaluasiPPPKApp: React.FC = () => {
 
     // 2. Pejabat Penilai Kinerja (Atasan Langsung)
     // Strictly derived from assignments database where user is assigned as pejabatPenilaiId
-    const hasAssignedPppk = assignments.some(a => 
-      a && ((a.pejabatPenilaiId && a.pejabatPenilaiId === userNip) || ((a as any).pejabatPenilaiNip && (a as any).pejabatPenilaiNip === userNip))
+    const hasAssignedPppk = assignments.some(a =>
+      a && (isSameNip(a.pejabatPenilaiId, userNip) || isSameNip(a.pejabatPenilaiNip, userNip))
     );
     if (hasAssignedPppk) {
       roles.push('PEJABAT_PENILAI');
@@ -172,20 +173,24 @@ export const EvaluasiPPPKApp: React.FC = () => {
     // Strictly derived from employee category or being the subject pppkDinilaiId in assignments
     const isPppkEmployee = Boolean(
       (realPegawai?.jenisPegawai || (realPegawai as any)?.status || '').toUpperCase().includes('PPPK') ||
-      assignments.some(a => a && ((a.pppkDinilaiId && a.pppkDinilaiId === userNip) || ((a as any).pppkDinilaiNip && (a as any).pppkDinilaiNip === userNip)))
+      assignments.some(a => a && (isSameNip(a.pppkDinilaiId, userNip) || isSameNip(a.pppkNip, userNip)))
     );
     if (isPppkEmployee) {
       roles.push('PPPK_DINILAI');
     }
 
     // 4. Penilai Eksternal (Rekan Kerja PNS)
-    const isRekanPns = assignments.some(a => a && ((a.rekanPnsId && a.rekanPnsId === userNip) || ((a as any).rekanPnsNip && (a as any).rekanPnsNip === userNip)));
+    const isRekanPns = assignments.some(a =>
+      a && (isSameNip(a.rekanPnsId, userNip) || isSameNip(a.rekanPnsNip, userNip))
+    );
     if (isRekanPns) {
       roles.push('PNS_PENILAI');
     }
 
     // 5. Penilai Eksternal (Rekan Kerja PPPK)
-    const isRekanPppk = assignments.some(a => a && ((a.rekanPppkId && a.rekanPppkId === userNip) || ((a as any).rekanPppkNip && (a as any).rekanPppkNip === userNip)));
+    const isRekanPppk = assignments.some(a =>
+      a && (isSameNip(a.rekanPppkId, userNip) || isSameNip(a.rekanPppkNip, userNip))
+    );
     if (isRekanPppk) {
       roles.push('PPPK_PENILAI');
     }

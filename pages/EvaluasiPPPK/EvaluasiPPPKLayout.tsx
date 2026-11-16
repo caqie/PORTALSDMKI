@@ -180,6 +180,7 @@ export const EvaluasiPPPKLayout: React.FC<EvaluasiPPPKLayoutProps> = ({
       case 'PPPK':
         return [
           { id: 'dashboard', label: 'Dashboard PPPK', icon: 'bi-grid-1x2-fill' },
+          { id: 'penetapan-penilai', label: 'Pejabat Penilai & Atasan', icon: 'bi-person-check-fill' },
           { id: 'penilaian-hasil-kerja', label: 'Hasil Kerja & Bukti Dukung', icon: 'bi-file-earmark-arrow-up-fill' },
           { id: 'penilaian-kehadiran', label: 'Rekapitulasi Kehadiran', icon: 'bi-calendar-check-fill' },
           { id: 'hasil-penilaian', label: 'Hasil Evaluasi Saya', icon: 'bi-award-fill' },

@@ -15,7 +15,8 @@ import {
   savePenugasanPenilai,
   updatePenugasanPenilai,
   deletePenugasanPenilai,
-  resetRekanKerja
+  resetRekanKerja,
+  isSameNip
 } from '../../../services/pppkPenilaianModuleService';
 import { getAllEmployees } from '../../../services/pppkEvaluationService';
 
@@ -77,12 +78,11 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
     return periods[0];
   }, [selectedPeriod, selectedPeriodId]);
 
-  // Filtered assignments for period
+  // Filtered assignments for period (strictly per period to prevent cross-period leakage)
   const periodAssignments = useMemo(() => {
     const list = effectiveAssignments || [];
     if (!effectivePeriod) return list;
-    const filtered = list.filter(a => a && a.periodeId === effectivePeriod.id);
-    return filtered.length > 0 ? filtered : list;
+    return list.filter(a => a && a.periodeId === effectivePeriod.id);
   }, [effectiveAssignments, effectivePeriod]);
 
   // Target assignment selection for Pejabat Penilai or Admin
@@ -90,19 +90,34 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
     selectedAssignmentId || (periodAssignments[0]?.id ?? '')
   );
 
-  // Active targeted assignment
+  const isPppkRole = activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK';
+
+  // Active targeted assignment (NEVER fall back to another employee for PPPK_DINILAI / PPPK)
   const activeAssignment = useMemo(() => {
     const list = periodAssignments || [];
-    if (activeRole === 'PPPK_DINILAI' && activePegawai) {
-      const myAssign = list.find(a => a && a.pppkDinilaiId === activePegawai.nip);
-      if (myAssign) return myAssign;
+    if (isPppkRole) {
+      if (!activePegawai) return undefined;
+      return list.find(a => a && (isSameNip(a.pppkDinilaiId, activePegawai.nip) || isSameNip(a.pppkNip, activePegawai.nip)));
     }
     return list.find(a => a && a.id === activeAssignId) || list[0];
-  }, [periodAssignments, activeAssignId, activeRole, activePegawai]);
+  }, [periodAssignments, activeAssignId, isPppkRole, activePegawai]);
 
-  // PPPK Form State for Usulkan Pejabat Penilai
+  // PPPK Form State for Usulkan Pejabat Penilai & Atasan
   const [jenisPejabat, setJenisPejabat] = useState<PPPKJenisPejabatPenilai>('KETUA_TIM_KERJA');
   const [selectedPejabatNip, setSelectedPejabatNip] = useState<string>('');
+  const [selectedPppkAtasanNip, setSelectedPppkAtasanNip] = useState<string>('');
+
+  React.useEffect(() => {
+    if (activeAssignment) {
+      setJenisPejabat(activeAssignment.jenisPejabatPenilai || 'KETUA_TIM_KERJA');
+      setSelectedPejabatNip(activeAssignment.pejabatPenilaiNip || activeAssignment.pejabatPenilaiId || '');
+      setSelectedPppkAtasanNip(activeAssignment.atasanPejabatPenilaiNip || activeAssignment.atasanPejabatPenilaiId || '');
+    } else {
+      setJenisPejabat('KETUA_TIM_KERJA');
+      setSelectedPejabatNip('');
+      setSelectedPppkAtasanNip('');
+    }
+  }, [activeAssignment?.id, effectivePeriod?.id, activePegawai?.nip]);
 
   // Admin Verification Modal/State
   const [rejectReason, setRejectReason] = useState<string>('');
@@ -154,15 +169,19 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
     if (!activePegawai || !effectivePeriod) return;
 
     if (!selectedPejabatNip) {
-      safeShowToast('Pilih nama pejabat penilai dari database pegawai terlebih dahulu.', 'error');
+      safeShowToast('Pilih nama Pejabat Penilai / Atasan Langsung terlebih dahulu.', 'error');
       return;
     }
 
-    const pejabatPegawai = effectiveAllPegawai.find(p => p.nip === selectedPejabatNip);
+    const pejabatPegawai = effectiveAllPegawai.find(p => isSameNip(p.nip, selectedPejabatNip));
     if (!pejabatPegawai) {
-      safeShowToast('Data pejabat penilai tidak ditemukan.', 'error');
+      safeShowToast('Data Pejabat Penilai tidak ditemukan.', 'error');
       return;
     }
+
+    const atasanPegawai = selectedPppkAtasanNip
+      ? effectiveAllPegawai.find(p => isSameNip(p.nip, selectedPppkAtasanNip))
+      : undefined;
 
     try {
       usulkanPejabatPenilai(
@@ -173,10 +192,11 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
         jenisPejabat,
         pejabatPegawai,
         activePegawai.nip,
-        activePegawai.nama
+        activePegawai.nama,
+        atasanPegawai
       );
       safeRefresh();
-      safeShowToast('Usulan Pejabat Penilai berhasil dikirim ke Admin SDM untuk diverifikasi.', 'success');
+      safeShowToast('Usulan Pejabat Penilai & Atasan Langsung berhasil dikirim ke Admin SDM untuk diverifikasi.', 'success');
     } catch (err: any) {
       safeShowToast(err.message || 'Gagal mengajukan usulan pejabat penilai.', 'error');
     }
@@ -564,119 +584,297 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
         )}
       </div>
 
-      {/* SECTION 1: PPPK PERSPECTIVE (USULKAN PEJABAT PENILAI) */}
-      {(activeRole === 'PPPK_DINILAI' || activeRole === 'ADMIN') && (
+      {/* SECTION 0: PPPK VIEW OF THEIR CURRENT EVALUATOR TEAM */}
+      {isPppkRole && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="w-6 h-6 rounded-full bg-amber-600 text-white flex items-center justify-center font-bold text-xs">
-                1
-              </span>
-              <h4 className="text-sm font-black text-slate-800">
-                Formulir Pengusulan Pejabat Penilai Kinerja (oleh PPPK)
+          <div className="p-4 bg-gradient-to-r from-indigo-950 to-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">
+                Susunan Tim Penilai Periode {effectivePeriod?.name || ''}
+              </div>
+              <h4 className="text-base font-black mt-0.5">
+                Informasi Penilai & Atasan Langsung ({activePegawai?.nama || '-'})
               </h4>
             </div>
-            <span className="text-xs text-slate-500">Objek: {activePegawai?.nama || 'Christia Sari'}</span>
+            <span className={`px-3 py-1 rounded-full text-[11px] font-black self-start sm:self-center ${
+              !activeAssignment
+                ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                : activeAssignment.status === 'FINAL' || activeAssignment.status === 'DALAM_PENILAIAN' || activeAssignment.status === 'DISETUJUI'
+                ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                : activeAssignment.status === 'DITOLAK'
+                ? 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
+                : 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+            }`}>
+              Status: {activeAssignment ? activeAssignment.status.replace(/_/g, ' ') : 'BELUM DIUSULKAN'}
+            </span>
           </div>
 
-          <form onSubmit={handleUsulkan} className="p-6 space-y-5">
-            
-            {/* Radio: Jenis Pejabat Penilai */}
-            <div className="space-y-2">
-              <label className="text-xs font-black text-slate-700 uppercase tracking-wider block">
-                Jenis Pejabat Penilai Kinerja:
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
-                
-                <label className={`p-3 rounded-xl border flex items-center gap-3 cursor-pointer transition-all ${
-                  jenisPejabat === 'KETUA_TIM_KERJA'
-                    ? 'border-indigo-600 bg-indigo-50/50 text-indigo-950 font-bold'
-                    : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                }`}>
-                  <input
-                    type="radio"
-                    name="jenisPejabat"
-                    checked={jenisPejabat === 'KETUA_TIM_KERJA'}
-                    onChange={() => setJenisPejabat('KETUA_TIM_KERJA')}
-                    className="w-4 h-4 text-indigo-600 focus:ring-indigo-500"
-                  />
-                  <div>
-                    <div className="text-xs font-black">Ketua Tim Kerja</div>
-                    <div className="text-[11px] text-slate-500">Pimpinan tim fungsional operasional</div>
-                  </div>
-                </label>
-
-                <label className={`p-3 rounded-xl border flex items-center gap-3 cursor-pointer transition-all ${
-                  jenisPejabat === 'PEJABAT_MANAJERIAL'
-                    ? 'border-indigo-600 bg-indigo-50/50 text-indigo-950 font-bold'
-                    : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                }`}>
-                  <input
-                    type="radio"
-                    name="jenisPejabat"
-                    checked={jenisPejabat === 'PEJABAT_MANAJERIAL'}
-                    onChange={() => setJenisPejabat('PEJABAT_MANAJERIAL')}
-                    className="w-4 h-4 text-indigo-600 focus:ring-indigo-500"
-                  />
-                  <div>
-                    <div className="text-xs font-black">Pejabat Manajerial / Struktural</div>
-                    <div className="text-[11px] text-slate-500">Koordinator / Direktur / Atasan Langsung</div>
-                  </div>
-                </label>
-
+          {activeAssignment?.catatanVerifikasiAdmin && (
+            <div className={`mx-5 mt-4 p-3 rounded-xl border text-xs flex items-start gap-2 ${
+              activeAssignment.status === 'DITOLAK'
+                ? 'bg-rose-50 border-rose-200 text-rose-800'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            }`}>
+              <i className={`bi ${activeAssignment.status === 'DITOLAK' ? 'bi-exclamation-triangle-fill text-rose-600' : 'bi-info-circle-fill text-emerald-600'} text-sm mt-0.5`}></i>
+              <div>
+                <span className="font-bold">Catatan Verifikasi Admin SDM: </span>
+                <span>{activeAssignment.catatanVerifikasiAdmin}</span>
               </div>
             </div>
+          )}
 
-            {/* Select Pejabat from Pegawai Database */}
-            <div className="space-y-2 max-w-2xl">
-              <label className="text-xs font-black text-slate-700 uppercase tracking-wider block">
-                Pilih Pejabat Penilai dari Database Kepegawaian:
-              </label>
-              <select
-                value={selectedPejabatNip}
-                onChange={(e) => setSelectedPejabatNip(e.target.value)}
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              >
-                <option value="">-- Pilih Pejabat Penilai --</option>
-                {pnsList.map(p => (
-                  <option key={p.nip} value={p.nip}>
-                    {p.nama} | NIP: {p.nip} | {p.jabatan}
-                  </option>
-                ))}
-              </select>
-              <p className="text-[11px] text-slate-400">
-                Pejabat penilai yang dipilih akan menilai Rencana Hasil Kerja (RHK) serta mengisi 28 butir perilaku.
-              </p>
+          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Pejabat Penilai / Atasan Langsung */}
+            <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200/80 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-blue-700">Pejabat Penilai / Atasan Langsung</span>
+                <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[9px] font-black">60%</span>
+              </div>
+              {activeAssignment?.pejabatPenilaiNama ? (
+                <>
+                  <div className="text-xs font-black text-slate-900">{activeAssignment.pejabatPenilaiNama}</div>
+                  <div className="text-[11px] font-mono text-slate-500">NIP: {activeAssignment.pejabatPenilaiNip || activeAssignment.pejabatPenilaiId}</div>
+                  <div className="text-[11px] text-slate-600">{activeAssignment.pejabatPenilaiJabatan}</div>
+                  <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800">
+                    {activeAssignment.jenisPejabatPenilai === 'KETUA_TIM_KERJA' ? 'Ketua Tim Kerja' : 'Pejabat Manajerial'}
+                  </span>
+                </>
+              ) : (
+                <div className="text-xs text-amber-700 font-semibold py-2">
+                  Belum dipilih. Silakan ajukan Pejabat Penilai melalui formulir di bawah.
+                </div>
+              )}
             </div>
 
-            {/* Preview Selected Pejabat Info */}
-            {selectedPejabatNip && (
-              <div className="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100 max-w-2xl text-xs space-y-1">
-                {(() => {
-                  const target = effectiveAllPegawai.find(p => p.nip === selectedPejabatNip);
-                  return (
-                    <>
-                      <div className="font-black text-indigo-900">{target?.nama}</div>
-                      <div className="text-slate-600 font-mono">NIP: {target?.nip}</div>
-                      <div className="text-slate-600">Jabatan: {target?.jabatan}</div>
-                      <div className="text-slate-600">Unit: {target?.unitKerja}</div>
-                    </>
-                  );
-                })()}
+            {/* Atasan Pejabat Penilai */}
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-600">Atasan Pejabat Penilai</span>
+                <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[9px] font-bold">Mengetahui</span>
               </div>
-            )}
+              {activeAssignment?.atasanPejabatPenilaiNama ? (
+                <>
+                  <div className="text-xs font-black text-slate-900">{activeAssignment.atasanPejabatPenilaiNama}</div>
+                  <div className="text-[11px] font-mono text-slate-500">NIP: {activeAssignment.atasanPejabatPenilaiNip || activeAssignment.atasanPejabatPenilaiId}</div>
+                  <div className="text-[11px] text-slate-600">{activeAssignment.atasanPejabatPenilaiJabatan}</div>
+                </>
+              ) : (
+                <div className="text-xs text-slate-500 italic py-2">
+                  Belum ditentukan (opsional saat pengusulan).
+                </div>
+              )}
+            </div>
 
-            <button
-              type="submit"
-              className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white font-black text-xs hover:bg-indigo-700 transition-all shadow-md shadow-indigo-900/20 flex items-center gap-2"
-            >
-              <i className="bi bi-send-fill"></i>
-              Kirim Usulan Pejabat Penilai
-            </button>
+            {/* Rekan Kerja PNS 20% */}
+            <div className="p-4 rounded-xl bg-teal-50/60 border border-teal-200/80 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-teal-700">Penilai 360° Rekan PNS</span>
+                <span className="px-1.5 py-0.5 rounded bg-teal-600 text-white text-[9px] font-black">20%</span>
+              </div>
+              {activeAssignment?.rekanPnsNama ? (
+                <>
+                  <div className="text-xs font-black text-slate-900">{activeAssignment.rekanPnsNama}</div>
+                  <div className="text-[11px] font-mono text-slate-500">NIP: {activeAssignment.rekanPnsNip || activeAssignment.rekanPnsId}</div>
+                  <div className="text-[11px] text-slate-600">{activeAssignment.rekanPnsJabatan}</div>
+                </>
+              ) : (
+                <div className="text-xs text-slate-500 py-2">
+                  Menunggu penetapan oleh Pejabat Penilai setelah usulan disetujui.
+                </div>
+              )}
+            </div>
 
-          </form>
+            {/* Rekan Kerja PPPK 20% */}
+            <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700">Penilai 360° Rekan PPPK</span>
+                <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black">20%</span>
+              </div>
+              {activeAssignment?.rekanPppkNama ? (
+                <>
+                  <div className="text-xs font-black text-slate-900">{activeAssignment.rekanPppkNama}</div>
+                  <div className="text-[11px] font-mono text-slate-500">NIP: {activeAssignment.rekanPppkNip || activeAssignment.rekanPppkId}</div>
+                  <div className="text-[11px] text-slate-600">{activeAssignment.rekanPppkJabatan}</div>
+                </>
+              ) : (
+                <div className="text-xs text-slate-500 py-2">
+                  Menunggu penetapan oleh Pejabat Penilai setelah usulan disetujui.
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
+
+      {/* SECTION 1: PPPK PERSPECTIVE (USULKAN PEJABAT PENILAI & ATASAN LANGSUNG) */}
+      {(isPppkRole || activeRole === 'ADMIN') && (() => {
+        const isLockedForPppk = isPppkRole && Boolean(
+          activeAssignment &&
+          (activeAssignment.status === 'DISETUJUI' ||
+            activeAssignment.status === 'DALAM_PENILAIAN' ||
+            activeAssignment.status === 'FINAL')
+        );
+        const pejabatOptions = (pnsList.length > 0 ? pnsList : effectiveAllPegawai).filter(
+          p => !activePegawai || !isSameNip(p.nip, activePegawai.nip)
+        );
+        const atasanOptions = (pnsList.length > 0 ? pnsList : effectiveAllPegawai).filter(
+          p => (!activePegawai || !isSameNip(p.nip, activePegawai.nip)) && (!selectedPejabatNip || !isSameNip(p.nip, selectedPejabatNip))
+        );
+
+        return (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-full bg-amber-600 text-white flex items-center justify-center font-bold text-xs">
+                  1
+                </span>
+                <h4 className="text-sm font-black text-slate-800">
+                  Formulir Pemilihan & Pengusulan Pejabat Penilai / Atasan Langsung (oleh PPPK)
+                </h4>
+              </div>
+              <span className="text-xs text-slate-500 font-semibold">
+                Pegawai: <strong className="text-slate-800">{activePegawai?.nama || '-'}</strong>
+              </span>
+            </div>
+
+            {isLockedForPppk ? (
+              <div className="p-6 text-xs text-emerald-900 bg-emerald-50/60 flex items-start gap-3">
+                <i className="bi bi-lock-fill text-emerald-600 text-lg shrink-0 mt-0.5"></i>
+                <div>
+                  <div className="font-black text-sm text-emerald-950">Pejabat Penilai Telah Disetujui & Terkunci</div>
+                  <p className="mt-1 text-emerald-800 leading-relaxed">
+                    Pejabat Penilai Anda untuk periode ini adalah <strong>{activeAssignment?.pejabatPenilaiNama}</strong> (Status: <strong>{activeAssignment?.status.replace(/_/g, ' ')}</strong>).
+                    Jika terdapat perubahan struktur organisasi atau kesalahan penunjukan, silakan hubungi Admin SDM untuk penyesuaian.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleUsulkan} className="p-6 space-y-5">
+                
+                {/* Radio: Jenis Pejabat Penilai */}
+                <div className="space-y-2">
+                  <label className="text-xs font-black text-slate-700 uppercase tracking-wider block">
+                    Jenis Pejabat Penilai Kinerja / Atasan Langsung:
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
+                    
+                    <label className={`p-3 rounded-xl border flex items-center gap-3 cursor-pointer transition-all ${
+                      jenisPejabat === 'KETUA_TIM_KERJA'
+                        ? 'border-indigo-600 bg-indigo-50/50 text-indigo-950 font-bold'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                    }`}>
+                      <input
+                        type="radio"
+                        name="jenisPejabat"
+                        checked={jenisPejabat === 'KETUA_TIM_KERJA'}
+                        onChange={() => setJenisPejabat('KETUA_TIM_KERJA')}
+                        className="w-4 h-4 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <div>
+                        <div className="text-xs font-black">Ketua Tim Kerja</div>
+                        <div className="text-[11px] text-slate-500">Pimpinan tim fungsional operasional</div>
+                      </div>
+                    </label>
+
+                    <label className={`p-3 rounded-xl border flex items-center gap-3 cursor-pointer transition-all ${
+                      jenisPejabat === 'PEJABAT_MANAJERIAL'
+                        ? 'border-indigo-600 bg-indigo-50/50 text-indigo-950 font-bold'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                    }`}>
+                      <input
+                        type="radio"
+                        name="jenisPejabat"
+                        checked={jenisPejabat === 'PEJABAT_MANAJERIAL'}
+                        onChange={() => setJenisPejabat('PEJABAT_MANAJERIAL')}
+                        className="w-4 h-4 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <div>
+                        <div className="text-xs font-black">Pejabat Manajerial / Struktural</div>
+                        <div className="text-[11px] text-slate-500">Koordinator / Direktur / Atasan Langsung</div>
+                      </div>
+                    </label>
+
+                  </div>
+                </div>
+
+                {/* Select Pejabat Penilai / Atasan Langsung */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 max-w-4xl">
+                  <div className="space-y-2">
+                    <label className="text-xs font-black text-slate-700 uppercase tracking-wider block">
+                      1. Pilih Pejabat Penilai / Atasan Langsung <span className="text-rose-600">*</span>
+                    </label>
+                    <select
+                      value={selectedPejabatNip}
+                      onChange={(e) => setSelectedPejabatNip(e.target.value)}
+                      required
+                      className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value="">-- Pilih Pejabat Penilai / Atasan Langsung --</option>
+                      {pejabatOptions.map(p => (
+                        <option key={p.nip} value={p.nip}>
+                          {p.nama} | NIP: {p.nip} | {p.jabatan}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-slate-500">
+                      Menilai capaian RHK (Hasil Kerja), mengisi 28 butir perilaku (bobot 60%), dan menetapkan rekan penilai 360°.
+                    </p>
+                  </div>
+
+                  {/* Select Atasan Pejabat Penilai */}
+                  <div className="space-y-2">
+                    <label className="text-xs font-black text-slate-700 uppercase tracking-wider block">
+                      2. Pilih Atasan Pejabat Penilai (Opsional)
+                    </label>
+                    <select
+                      value={selectedPppkAtasanNip}
+                      onChange={(e) => setSelectedPppkAtasanNip(e.target.value)}
+                      className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value="">-- Pilih Atasan Pejabat Penilai (Opsional) --</option>
+                      {atasanOptions.map(p => (
+                        <option key={p.nip} value={p.nip}>
+                          {p.nama} | NIP: {p.nip} | {p.jabatan}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-slate-500">
+                      Pejabat struktural setingkat lebih tinggi (mengetahui dokumen hasil evaluasi akhir).
+                    </p>
+                  </div>
+                </div>
+
+                {/* Preview Selected Pejabat Info */}
+                {selectedPejabatNip && (
+                  <div className="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100 max-w-2xl text-xs space-y-1">
+                    {(() => {
+                      const target = effectiveAllPegawai.find(p => isSameNip(p.nip, selectedPejabatNip));
+                      return target ? (
+                        <>
+                          <div className="text-[10px] font-black uppercase tracking-wider text-indigo-600">Pratinjau Pejabat Penilai Terpilih</div>
+                          <div className="font-black text-indigo-900">{target.nama}</div>
+                          <div className="text-slate-600 font-mono">NIP: {target.nip}</div>
+                          <div className="text-slate-600">Jabatan: {target.jabatan}</div>
+                          <div className="text-slate-600">Unit: {target.unitKerja}</div>
+                        </>
+                      ) : null;
+                    })()}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white font-black text-xs hover:bg-indigo-700 transition-all shadow-md shadow-indigo-900/20 flex items-center gap-2 cursor-pointer"
+                >
+                  <i className="bi bi-send-fill"></i>
+                  {activeAssignment ? 'Perbarui Usulan Pejabat Penilai' : 'Kirim Usulan Pejabat Penilai'}
+                </button>
+
+              </form>
+            )}
+          </div>
+        );
+      })()}
 
       {/* SECTION 2: ADMIN & PEJABAT PENILAI MANAGEMENT TABLE */}
       {(activeRole === 'ADMIN' || activeRole === 'PEJABAT_PENILAI') && (

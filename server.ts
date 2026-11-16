@@ -262,16 +262,28 @@ async function startServer() {
     }
   });
 
-  // Vite middleware for development
+  // Static / Vite middleware setup
   if (process.env.NODE_ENV !== "production") {
-    const vite = await createViteServer({
-      server: { 
+    const vitePromise = createViteServer({
+      server: {
         middlewareMode: true,
         hmr: false
       },
       appType: "spa",
     });
-    app.use(vite.middlewares);
+
+    vitePromise.catch((err) => {
+      console.error("Failed to initialize Vite dev server:", err);
+    });
+
+    app.use(async (req, res, next) => {
+      try {
+        const vite = await vitePromise;
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
+    });
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
@@ -289,4 +301,7 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error("Fatal error starting server:", err);
+  process.exit(1);
+});

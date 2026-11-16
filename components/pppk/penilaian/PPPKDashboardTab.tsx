@@ -7,7 +7,9 @@ import {
   getPenilaianPerilakuDoc,
   getAbsensiDetailRows,
   getPenugasanPenilaiList,
-  getMasterPeriods
+  getMasterPeriods,
+  isSameNip,
+  normalizeNipDigits
 } from '../../../services/pppkPenilaianModuleService';
 
 interface PPPKDashboardTabProps {
@@ -60,12 +62,11 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
     return periods[0];
   }, [selectedPeriod, selectedPeriodId]);
 
-  // Filter assignments for selected period
+  // Filter assignments strictly for selected period
   const periodAssignments = useMemo(() => {
     const list = Array.isArray(allAssignments) ? allAssignments : [];
     if (!activePeriod) return list;
-    const filtered = (list ?? []).filter(a => a && a.periodeId === activePeriod?.id);
-    return filtered.length > 0 ? filtered : list;
+    return (list ?? []).filter(a => a && a.periodeId === activePeriod?.id);
   }, [allAssignments, activePeriod]);
 
   // Distinct units for filter
@@ -110,32 +111,29 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
   // Filter for PEJABAT PENILAI: "PPPK YANG SAYA NILAI"
   const myAssignedPppk = useMemo(() => {
     const list = Array.isArray(periodAssignments) ? periodAssignments : [];
-    if (!activePegawai) return list;
-    const matched = (list ?? []).filter(a => a && a.pejabatPenilaiId === activePegawai.nip);
-    return matched.length > 0 ? matched : list; // graceful fallback so user can test simulator
+    if (!activePegawai) return [];
+    return (list ?? []).filter(a => a && (isSameNip(a.pejabatPenilaiId, activePegawai.nip) || isSameNip(a.pejabatPenilaiNip, activePegawai.nip)));
   }, [periodAssignments, activePegawai]);
 
   // Filter for PNS PENILAI: PPPK assigned to this PNS
   const myPnsTasks = useMemo(() => {
     const list = Array.isArray(periodAssignments) ? periodAssignments : [];
-    if (!activePegawai) return list;
-    const matched = (list ?? []).filter(a => a && a.rekanPnsId === activePegawai.nip);
-    return matched.length > 0 ? matched : list;
+    if (!activePegawai) return [];
+    return (list ?? []).filter(a => a && (isSameNip(a.rekanPnsId, activePegawai.nip) || isSameNip(a.rekanPnsNip, activePegawai.nip)));
   }, [periodAssignments, activePegawai]);
 
   // Filter for PPPK PENILAI: PPPK assigned to this PPPK peer
   const myPppkPeerTasks = useMemo(() => {
     const list = Array.isArray(periodAssignments) ? periodAssignments : [];
-    if (!activePegawai) return list;
-    const matched = (list ?? []).filter(a => a && a.rekanPppkId === activePegawai.nip);
-    return matched.length > 0 ? matched : list;
+    if (!activePegawai) return [];
+    return (list ?? []).filter(a => a && (isSameNip(a.rekanPppkId, activePegawai.nip) || isSameNip(a.rekanPppkNip, activePegawai.nip)));
   }, [periodAssignments, activePegawai]);
 
-  // My assignment if I am PPPK Dinilai
+  // My assignment if I am PPPK Dinilai (STRICT: never fall back to another employee)
   const mySelfAssignment = useMemo(() => {
     const list = Array.isArray(periodAssignments) ? periodAssignments : [];
-    if (!activePegawai) return list[0];
-    return (list ?? []).find(a => a && a.pppkDinilaiId === activePegawai.nip) || list[0];
+    if (!activePegawai) return undefined;
+    return (list ?? []).find(a => a && (isSameNip(a.pppkDinilaiId, activePegawai.nip) || isSameNip(a.pppkNip, activePegawai.nip)));
   }, [periodAssignments, activePegawai]);
 
   return (
@@ -510,96 +508,186 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
       )}
 
       {/* 3. PPPK DINILAI VIEW: "STATUS EVALUASI KINERJA SAYA" */}
-      {(activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK') && (
-        <div className="space-y-6">
-          <div className="bg-gradient-to-r from-amber-600 to-amber-800 text-white rounded-2xl p-6 shadow-md">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div>
-                <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-white/20 text-white border border-white/30">
-                  Portal Mandiri PPPK
-                </span>
-                <h3 className="text-xl font-black mt-2">{activePegawai?.nama || 'CHRISTIA SARI, S.H.'}</h3>
-                <p className="text-xs text-amber-100 mt-0.5">
-                  NIP: {activePegawai?.nip || '199605152024212001'} | {activePegawai?.jabatan || 'Analis Hukum Ahli Pertama (PPPK)'}
-                </p>
-              </div>
+      {(activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK') && (() => {
+        const selfDocKey = mySelfAssignment?.id || `SELF::${activePeriod?.id || 'PERIOD-2026-I'}::${normalizeNipDigits(activePegawai?.nip)}`;
+        const selfHkDoc = activePegawai ? getHasilKerjaDoc(selfDocKey) : undefined;
+        const rhkCount = selfHkDoc?.items?.length || 0;
+        const selfAtt = activePegawai
+          ? getAbsensiDetailRows().find(r => isSameNip(r.nip, activePegawai.nip))
+          : undefined;
 
-              <div className="flex items-center gap-2">
+        return (
+          <div className="space-y-6">
+            <div className="bg-gradient-to-r from-indigo-700 via-indigo-800 to-slate-900 text-white rounded-2xl p-6 shadow-md">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-white/15 text-indigo-100 border border-white/25">
+                    Portal Mandiri PPPK
+                  </span>
+                  <h3 className="text-xl font-black mt-2">{activePegawai?.nama || '-'}</h3>
+                  <p className="text-xs text-indigo-100/90 mt-0.5">
+                    NIP: {activePegawai?.nip || '-'} | {activePegawai?.jabatan || '-'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => safeNavigate('penetapan-penilai')}
+                    className="px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-black text-xs hover:bg-amber-300 transition-all flex items-center gap-1.5 shadow cursor-pointer"
+                  >
+                    <i className="bi bi-person-check-fill"></i>
+                    {mySelfAssignment ? 'Lihat / Kelola Pejabat Penilai' : 'Pilih Pejabat Penilai'}
+                  </button>
+                  <button
+                    onClick={() => safeNavigate('penilaian-hasil-kerja')}
+                    className="px-4 py-2 rounded-xl bg-white text-indigo-950 font-black text-xs hover:bg-indigo-50 transition-all flex items-center gap-1.5 shadow cursor-pointer"
+                  >
+                    <i className="bi bi-pencil-square"></i>
+                    Isi / Edit RHK & Bukti Dukung
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Prompt banner if evaluator has not been proposed/assigned yet */}
+            {!mySelfAssignment && (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900">
+                <div className="flex items-start gap-3">
+                  <i className="bi bi-exclamation-circle-fill text-amber-600 text-lg shrink-0 mt-0.5"></i>
+                  <div>
+                    <div className="font-black text-amber-950">Pejabat Penilai / Atasan Langsung Belum Ditetapkan</div>
+                    <p className="mt-0.5 text-amber-800">
+                      Anda belum memilih atau memiliki Pejabat Penilai Kinerja pada periode <strong>{activePeriod?.name || 'ini'}</strong>. Silakan ajukan Pejabat Penilai / Atasan Langsung Anda agar proses penilaian 360° dapat berjalan.
+                    </p>
+                  </div>
+                </div>
                 <button
-                  onClick={() => safeNavigate('penilaian-hasil-kerja')}
-                  className="px-4 py-2 rounded-xl bg-white text-amber-900 font-black text-xs hover:bg-amber-50 transition-all flex items-center gap-1.5 shadow"
+                  type="button"
+                  onClick={() => safeNavigate('penetapan-penilai')}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black text-xs shrink-0 cursor-pointer transition-colors"
                 >
-                  <i className="bi bi-pencil-square"></i>
-                  Isi / Edit RHK & Bukti Dukung
+                  Pilih Pejabat Penilai &rarr;
                 </button>
               </div>
+            )}
+
+            {/* Checklist Progress Tahapan Penilaian */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              
+              {/* Step 1: Pejabat Penilai */}
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2 flex flex-col justify-between">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-slate-500 uppercase">1. Pejabat Penilai</span>
+                    <span className={`text-lg ${mySelfAssignment?.pejabatPenilaiNama ? 'text-emerald-500' : 'text-amber-500'}`}>
+                      <i className={`bi ${mySelfAssignment?.pejabatPenilaiNama ? 'bi-check-circle-fill' : 'bi-hourglass-split'}`}></i>
+                    </span>
+                  </div>
+                  <p className="text-xs font-bold text-slate-800">
+                    {mySelfAssignment?.pejabatPenilaiNama || 'Belum Dipilih / Diusulkan'}
+                  </p>
+                  {mySelfAssignment?.atasanPejabatPenilaiNama && (
+                    <p className="text-[11px] text-slate-500">
+                      Atasan: {mySelfAssignment.atasanPejabatPenilaiNama}
+                    </p>
+                  )}
+                  <span className={`inline-block text-[10px] px-2 py-0.5 rounded font-bold border ${
+                    !mySelfAssignment
+                      ? 'text-amber-700 bg-amber-50 border-amber-200'
+                      : mySelfAssignment.status === 'DITOLAK'
+                      ? 'text-rose-700 bg-rose-50 border-rose-200'
+                      : mySelfAssignment.status === 'MENUNGGU_VERIFIKASI'
+                      ? 'text-amber-700 bg-amber-50 border-amber-200'
+                      : 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                  }`}>
+                    {mySelfAssignment ? mySelfAssignment.status.replace(/_/g, ' ') : 'Belum Diusulkan'}
+                  </span>
+                </div>
+                <button
+                  onClick={() => safeNavigate('penetapan-penilai')}
+                  className="text-[11px] font-bold text-indigo-600 hover:underline flex items-center gap-1 pt-1 cursor-pointer"
+                >
+                  {mySelfAssignment ? 'Lihat Detail Penilai' : 'Pilih Pejabat Penilai'} &rarr;
+                </button>
+              </div>
+
+              {/* Step 2: RHK & Bukti Dukung */}
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2 flex flex-col justify-between">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-slate-500 uppercase">2. RHK & Bukti Dukung</span>
+                    <span className={`text-lg ${rhkCount > 0 ? 'text-blue-500' : 'text-slate-400'}`}>
+                      <i className={`bi ${rhkCount > 0 ? 'bi-check-circle-fill' : 'bi-file-earmark-text'}`}></i>
+                    </span>
+                  </div>
+                  <p className="text-xs font-bold text-slate-800">
+                    {rhkCount > 0 ? `${rhkCount} Butir RHK Terinput` : 'Belum ada RHK terinput'}
+                  </p>
+                  <span className="inline-block text-[10px] text-slate-600 bg-slate-100 px-2 py-0.5 rounded font-semibold">
+                    {selfAtt ? `Presensi: ${(selfAtt.nilaiKehadiran ?? selfAtt.skorAlfa ?? 5).toFixed(2)} / 5.00` : 'Presensi belum tersedia'}
+                  </span>
+                </div>
+                <button
+                  onClick={() => safeNavigate('penilaian-hasil-kerja')}
+                  className="text-[11px] font-bold text-blue-600 hover:underline flex items-center gap-1 pt-1 cursor-pointer"
+                >
+                  Kelola RHK & Bukti &rarr;
+                </button>
+              </div>
+
+              {/* Step 3: Tim Rekan Kerja 360 */}
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2 flex flex-col justify-between">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-slate-500 uppercase">3. Tim Penilai 360°</span>
+                    <span className={`text-lg ${mySelfAssignment?.rekanPnsNama && mySelfAssignment?.rekanPppkNama ? 'text-emerald-500' : 'text-slate-400'}`}>
+                      <i className={`bi ${mySelfAssignment?.rekanPnsNama && mySelfAssignment?.rekanPppkNama ? 'bi-check-circle-fill' : 'bi-people'}`}></i>
+                    </span>
+                  </div>
+                  {mySelfAssignment?.rekanPnsNama || mySelfAssignment?.rekanPppkNama ? (
+                    <div className="space-y-1 text-[11px]">
+                      <div className="font-bold text-slate-800 truncate">PNS: {mySelfAssignment.rekanPnsNama || '-'}</div>
+                      <div className="font-bold text-slate-800 truncate">PPPK: {mySelfAssignment.rekanPppkNama || '-'}</div>
+                    </div>
+                  ) : (
+                    <p className="text-xs font-semibold text-slate-500">Belum ditetapkan oleh Pejabat Penilai</p>
+                  )}
+                </div>
+                <button
+                  onClick={() => safeNavigate('penetapan-penilai')}
+                  className="text-[11px] font-bold text-teal-700 hover:underline flex items-center gap-1 pt-1 cursor-pointer"
+                >
+                  Lihat Susunan Penilai &rarr;
+                </button>
+              </div>
+
+              {/* Step 4: Hasil & Finalisasi */}
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2 flex flex-col justify-between">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-slate-500 uppercase">4. Hasil & Finalisasi</span>
+                    <span className={`text-lg ${mySelfAssignment?.status === 'FINAL' ? 'text-emerald-500' : 'text-amber-500'}`}>
+                      <i className={`bi ${mySelfAssignment?.status === 'FINAL' ? 'bi-award-fill' : 'bi-clock-fill'}`}></i>
+                    </span>
+                  </div>
+                  <p className="text-xs font-bold text-slate-800">
+                    {mySelfAssignment
+                      ? (mySelfAssignment.status === 'FINAL' ? 'Selesai & Difinalisasi' : mySelfAssignment.status.replace(/_/g, ' '))
+                      : 'Menunggu Penetapan Penilai'}
+                  </p>
+                </div>
+                <button
+                  onClick={() => safeNavigate('hasil-penilaian', mySelfAssignment?.id)}
+                  className="text-[11px] font-bold text-amber-700 hover:underline flex items-center gap-1 pt-1 cursor-pointer"
+                >
+                  Cek Lembar Hasil &rarr;
+                </button>
+              </div>
+
             </div>
           </div>
-
-          {/* Checklist Progress Tahapan Penilaian */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            
-            {/* Step 1 */}
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-black text-slate-500 uppercase">1. Pejabat Penilai</span>
-                <span className="text-emerald-500 text-lg"><i className="bi bi-check-circle-fill"></i></span>
-              </div>
-              <p className="text-xs font-bold text-slate-800">
-                {mySelfAssignment?.pejabatPenilaiNama || 'Achmad Iqbal Taufiq'}
-              </p>
-              <span className="inline-block text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded font-bold border border-emerald-200">
-                Disetujui Admin
-              </span>
-            </div>
-
-            {/* Step 2 */}
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-black text-slate-500 uppercase">2. RHK & Bukti Dukung</span>
-                <span className="text-blue-500 text-lg"><i className="bi bi-check-circle-fill"></i></span>
-              </div>
-              <p className="text-xs font-bold text-slate-800">5 Target Realisasi Terinput</p>
-              <button
-                onClick={() => safeNavigate('penilaian-hasil-kerja')}
-                className="text-[11px] font-bold text-blue-600 hover:underline flex items-center gap-1"
-              >
-                Lihat Detail RHK &rarr;
-              </button>
-            </div>
-
-            {/* Step 3 */}
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-black text-slate-500 uppercase">3. Tim Rekan Kerja</span>
-                <span className="text-emerald-500 text-lg"><i className="bi bi-check-circle-fill"></i></span>
-              </div>
-              <p className="text-xs font-bold text-slate-800">1 Rekan PNS + 1 Rekan PPPK</p>
-              <span className="inline-block text-[10px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded font-semibold">
-                Ditetapkan oleh Atasan
-              </span>
-            </div>
-
-            {/* Step 4 */}
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-black text-slate-500 uppercase">4. Hasil & Finalisasi</span>
-                <span className="text-amber-500 text-lg"><i className="bi bi-clock-fill"></i></span>
-              </div>
-              <p className="text-xs font-bold text-slate-800">
-                {mySelfAssignment?.status === 'FINAL' ? 'Selesai & Difinalisasi' : 'Dalam Proses Penilaian'}
-              </p>
-              <button
-                onClick={() => safeNavigate('hasil-penilaian', mySelfAssignment?.id)}
-                className="text-[11px] font-bold text-amber-700 hover:underline flex items-center gap-1"
-              >
-                Cek Lembar Hasil &rarr;
-              </button>
-            </div>
-
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 4. PNS PENILAI & 5. PPPK PENILAI VIEW */}
       {(activeRole === 'PNS_PENILAI' || activeRole === 'REKAN_PNS' || activeRole === 'PPPK_PENILAI' || activeRole === 'REKAN_PPPK') && (

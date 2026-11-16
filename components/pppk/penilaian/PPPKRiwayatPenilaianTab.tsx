@@ -9,7 +9,8 @@ import { SimRole } from './RoleAndPeriodSelectorBar';
 import {
   calculateEvaluasiAkhir,
   getMasterPeriods,
-  getPenugasanPenilaiList
+  getPenugasanPenilaiList,
+  isSameNip
 } from '../../../services/pppkPenilaianModuleService';
 
 interface PPPKRiwayatPenilaianTabProps {
@@ -59,27 +60,41 @@ export const PPPKRiwayatPenilaianTab: React.FC<PPPKRiwayatPenilaianTabProps> = (
     return Array.from(set);
   }, [effectivePeriods]);
 
-  // Filtered assignments
+  const isPppkRole = activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK';
+
+  // Filtered assignments (strictly scoped by active role)
   const filtered = useMemo(() => {
     return (effectiveAssignments || []).filter(a => {
       if (!a) return false;
-      const matchYear = filterYear === 'ALL' || (a.tahun ? a.tahun.toString() === filterYear : false);
+
+      if (isPppkRole) {
+        if (!activePegawai) return false;
+        if (!isSameNip(a.pppkDinilaiId, activePegawai.nip) && !isSameNip(a.pppkNip, activePegawai.nip)) return false;
+      } else if (activeRole === 'PEJABAT_PENILAI') {
+        if (!activePegawai) return false;
+        if (!isSameNip(a.pejabatPenilaiId, activePegawai.nip) && !isSameNip(a.pejabatPenilaiNip, activePegawai.nip)) return false;
+      } else if (activeRole === 'REKAN_PNS' || activeRole === 'PNS_PENILAI') {
+        if (!activePegawai) return false;
+        if (!isSameNip(a.rekanPnsId, activePegawai.nip) && !isSameNip(a.rekanPnsNip, activePegawai.nip)) return false;
+      } else if (activeRole === 'REKAN_PPPK' || activeRole === 'PPPK_PENILAI') {
+        if (!activePegawai) return false;
+        if (!isSameNip(a.rekanPppkId, activePegawai.nip) && !isSameNip(a.rekanPppkNip, activePegawai.nip)) return false;
+      }
+
+      const itemYear = a.year || a.tahun;
+      const matchYear = filterYear === 'ALL' || (itemYear ? itemYear.toString() === filterYear : false);
       const matchSem = filterSemester === 'ALL' || a.semester === filterSemester;
       const matchStatus = filterStatus === 'ALL' || a.status === filterStatus;
       const matchSearch =
+        isPppkRole ||
         !searchQuery ||
         (a.pppkNama || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
         (a.pppkNip || '').includes(searchQuery) ||
         (a.pejabatPenilaiNama || '').toLowerCase().includes(searchQuery.toLowerCase());
 
-      // If PPPK Dinilai, only show their own history
-      if (activeRole === 'PPPK_DINILAI' && activePegawai) {
-        if (a.pppkDinilaiId !== activePegawai.nip) return false;
-      }
-
       return matchYear && matchSem && matchStatus && matchSearch;
     });
-  }, [effectiveAssignments, filterYear, filterSemester, filterStatus, searchQuery, activeRole, activePegawai]);
+  }, [effectiveAssignments, filterYear, filterSemester, filterStatus, searchQuery, activeRole, isPppkRole, activePegawai]);
 
   const handleOpenReport = (assignmentId?: string) => {
     if (onNavigateReport) {
@@ -153,14 +168,16 @@ export const PPPKRiwayatPenilaianTab: React.FC<PPPKRiwayatPenilaianTabProps> = (
             <option value="MENUNGGU_VERIFIKASI">MENUNGGU VERIFIKASI</option>
           </select>
 
-          {/* Search */}
-          <input
-            type="text"
-            placeholder="Cari Pegawai / Pejabat..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-slate-500 w-44"
-          />
+          {/* Search (hidden for PPPK individual view) */}
+          {!isPppkRole && (
+            <input
+              type="text"
+              placeholder="Cari Pegawai / Pejabat..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-slate-500 w-44"
+            />
+          )}
         </div>
       </div>
 
@@ -232,7 +249,7 @@ export const PPPKRiwayatPenilaianTab: React.FC<PPPKRiwayatPenilaianTabProps> = (
                     <tr key={a.id} className="hover:bg-slate-50">
                       <td className="py-3 px-3 text-center font-bold text-slate-500">{idx + 1}</td>
                       <td className="py-3 px-3">
-                        <span className="font-black text-slate-800">{a.tahun}</span>
+                        <span className="font-black text-slate-800">{a.year || a.tahun}</span>
                         <div className="text-[10px] text-slate-500">Sem. {a.semester}</div>
                       </td>
                       <td className="py-3 px-4">
@@ -313,7 +330,7 @@ export const PPPKRiwayatPenilaianTab: React.FC<PPPKRiwayatPenilaianTabProps> = (
                   Ringkasan Arsip Evaluasi Kinerja
                 </h4>
                 <p className="text-xs text-slate-500">
-                  Periode {previewDoc.assign.semester} {previewDoc.assign.tahun} | {previewDoc.assign.pppkNama}
+                  Periode {previewDoc.assign.semester} {previewDoc.assign.year || previewDoc.assign.tahun} | {previewDoc.assign.pppkNama}
                 </p>
               </div>
               <button
