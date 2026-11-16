@@ -353,6 +353,23 @@ export const EvaluasiPPPKLayout: React.FC<EvaluasiPPPKLayoutProps> = ({
               </div>
             )}
 
+            {/* Admin/Editor Simulation / Role Preview Toggle */}
+            {onToggleSimulation && (
+              <button
+                type="button"
+                onClick={onToggleSimulation}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border ${
+                  isSimulationActive
+                    ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-md shadow-amber-500/20'
+                    : 'bg-white/10 hover:bg-white/15 text-slate-200 border-white/15'
+                }`}
+                title="Aktifkan Mode Pratinjau Peran untuk melihat Dashboard Penilai, Rekan 360°, atau PPPK"
+              >
+                <i className={`bi ${isSimulationActive ? 'bi-eye-fill' : 'bi-sliders'}`}></i>
+                <span className="hidden md:inline">{isSimulationActive ? 'Mode Pratinjau Aktif' : 'Pratinjau Peran'}</span>
+              </button>
+            )}
+
             {/* Return to Main Portal Button (Admin & Editor only) */}
             {canReturnToPortal && (
               <button

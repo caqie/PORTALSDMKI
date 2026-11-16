@@ -47,7 +47,7 @@ import { EvaluasiPPPKCorrectionTab } from './EvaluasiPPPKCorrectionTab';
 import { EvaluasiPPPKAuditTab } from './EvaluasiPPPKAuditTab';
 
 // 10 Enterprise Submenus
-import { SimRole } from '../../components/pppk/penilaian/RoleAndPeriodSelectorBar';
+import { RoleAndPeriodSelectorBar, SimRole } from '../../components/pppk/penilaian/RoleAndPeriodSelectorBar';
 import { PPPKDashboardTab as PPPKEnterpriseDashboardTab } from '../../components/pppk/penilaian/PPPKDashboardTab';
 import { PPPKPenetapanPenilaiTab } from '../../components/pppk/penilaian/PPPKPenetapanPenilaiTab';
 import { PPPKPenilaianHasilKerjaTab } from '../../components/pppk/penilaian/PPPKPenilaianHasilKerjaTab';
@@ -87,15 +87,31 @@ export const EvaluasiPPPKApp: React.FC = () => {
     }
   }, []);
 
-  // Superadmin Simulation Mode (strictly testing only)
+  // Admin/Editor Simulation / Role Preview Mode (for viewing Dashboard Penilai / 360 / PPPK)
   const isUserSuperadmin = Boolean(
     isSuperadmin ||
     user?.role === 'Superadmin' ||
     (Array.isArray(user?.roles) && user.roles.includes('Superadmin'))
   );
+  const isAdministratorOrEditor = Boolean(
+    isUserSuperadmin ||
+    user?.role === 'Admin SDM' ||
+    user?.role === 'Admin' ||
+    user?.role === 'Administrator' ||
+    user?.role === 'Editor' ||
+    (Array.isArray(user?.roles) && (
+      user.roles.includes('Superadmin') ||
+      user.roles.includes('Admin SDM') ||
+      user.roles.includes('Admin') ||
+      user.roles.includes('Editor') ||
+      user.roles.includes('Admin Perencanaan & Layanan') ||
+      user.roles.includes('Admin Pengelolaan Karier') ||
+      user.roles.includes('Admin Pengembangan Kompetensi')
+    ))
+  );
   const [isSimulationMode, setIsSimulationMode] = useState<boolean>(false);
-  const isSimulationActive = isUserSuperadmin && isSimulationMode;
-  const [simRole, setSimRole] = useState<SimRole>('ADMIN');
+  const isSimulationActive = isAdministratorOrEditor && isSimulationMode;
+  const [simRole, setSimRole] = useState<SimRole>('PEJABAT_PENILAI');
   const [simPegawai, setSimPegawai] = useState<Pegawai | null>(null);
 
   // Authentically resolve realPegawai (NO DUMMY NIP 198801012015031001, NO DUMMY USER-ADMIN)
@@ -299,23 +315,78 @@ export const EvaluasiPPPKApp: React.FC = () => {
     ? assignments.filter(a => a && a.status === 'MENUNGGU_VERIFIKASI').length
     : 0;
 
-  // Only Administrator or Editor can return to Portal SDM
-  const isAdministratorOrEditor = Boolean(
-    isUserSuperadmin ||
-    user?.role === 'Admin SDM' ||
-    user?.role === 'Admin' ||
-    user?.role === 'Administrator' ||
-    user?.role === 'Editor' ||
-    (Array.isArray(user?.roles) && (
-      user.roles.includes('Superadmin') ||
-      user.roles.includes('Admin SDM') ||
-      user.roles.includes('Admin') ||
-      user.roles.includes('Editor') ||
-      user.roles.includes('Admin Perencanaan & Layanan') ||
-      user.roles.includes('Admin Pengelolaan Karier') ||
-      user.roles.includes('Admin Pengembangan Kompetensi')
-    ))
-  );
+  // Auto-resolve appropriate persona when entering simulation or switching simRole
+  const resolveDefaultPegawaiForRole = useCallback((targetRole: SimRole): Pegawai | null => {
+    const periodList = assignments.filter(a => a && a.periodeId === selectedPeriodId);
+    const pool = periodList.length > 0 ? periodList : assignments;
+
+    if (targetRole === 'PEJABAT_PENILAI') {
+      const sample = pool.find(a => a.pejabatPenilaiNip || a.pejabatPenilaiId);
+      if (sample) {
+        return allEmployees.find(e => isSameNip(e.nip, sample.pejabatPenilaiNip || sample.pejabatPenilaiId)) || {
+          id: sample.pejabatPenilaiId,
+          nip: sample.pejabatPenilaiNip || sample.pejabatPenilaiId,
+          nama: sample.pejabatPenilaiNama,
+          jabatan: sample.pejabatPenilaiJabatan,
+          unitKerja: sample.pejabatPenilaiUnit || 'DJKI',
+          jenisPegawai: 'PNS',
+          status: 'Aktif'
+        } as Pegawai;
+      }
+    } else if (targetRole === 'PNS_PENILAI' || targetRole === 'REKAN_PNS') {
+      const sample = pool.find(a => a.rekanPnsNip || a.rekanPnsId);
+      if (sample) {
+        return allEmployees.find(e => isSameNip(e.nip, sample.rekanPnsNip || sample.rekanPnsId)) || {
+          id: sample.rekanPnsId || '',
+          nip: sample.rekanPnsNip || sample.rekanPnsId || '',
+          nama: sample.rekanPnsNama || 'Rekan PNS',
+          jabatan: sample.rekanPnsJabatan || 'PNS',
+          unitKerja: sample.rekanPnsUnit || 'DJKI',
+          jenisPegawai: 'PNS',
+          status: 'Aktif'
+        } as Pegawai;
+      }
+    } else if (targetRole === 'PPPK_PENILAI' || targetRole === 'REKAN_PPPK') {
+      const sample = pool.find(a => a.rekanPppkNip || a.rekanPppkId);
+      if (sample) {
+        return allEmployees.find(e => isSameNip(e.nip, sample.rekanPppkNip || sample.rekanPppkId)) || {
+          id: sample.rekanPppkId || '',
+          nip: sample.rekanPppkNip || sample.rekanPppkId || '',
+          nama: sample.rekanPppkNama || 'Rekan PPPK',
+          jabatan: sample.rekanPppkJabatan || 'PPPK',
+          unitKerja: sample.rekanPppkUnit || 'DJKI',
+          jenisPegawai: 'PPPK',
+          status: 'Aktif'
+        } as Pegawai;
+      }
+    } else if (targetRole === 'PPPK_DINILAI' || targetRole === 'PPPK') {
+      const sample = pool[0];
+      if (sample) {
+        return allEmployees.find(e => isSameNip(e.nip, sample.pppkNip || sample.pppkDinilaiId)) || realPegawai;
+      }
+    }
+    return realPegawai;
+  }, [assignments, allEmployees, selectedPeriodId, realPegawai]);
+
+  const handleSimRoleChange = useCallback((nextRole: SimRole) => {
+    setSimRole(nextRole);
+    setSimPegawai(resolveDefaultPegawaiForRole(nextRole));
+    setSelectedAssignmentId(undefined);
+    handleSelectTab('dashboard');
+  }, [resolveDefaultPegawaiForRole]);
+
+  const handleToggleSimulation = useCallback(() => {
+    setIsSimulationMode(prev => {
+      const next = !prev;
+      if (next) {
+        const nextRole: SimRole = activeRole === 'PEJABAT_PENILAI' ? 'PEJABAT_PENILAI' : 'PEJABAT_PENILAI';
+        setSimRole(nextRole);
+        setSimPegawai(resolveDefaultPegawaiForRole(nextRole));
+        handleSelectTab('dashboard');
+      }
+      return next;
+    });
+  }, [activeRole, resolveDefaultPegawaiForRole]);
 
   return (
     <EvaluasiPPPKLayout
@@ -337,8 +408,21 @@ export const EvaluasiPPPKApp: React.FC = () => {
       pendingCorrectionCount={pendingCorrections}
       pendingAssignmentCount={pendingAssignments}
       isSimulationActive={isSimulationActive}
-      onToggleSimulation={() => setIsSimulationMode(!isSimulationMode)}
+      onToggleSimulation={isAdministratorOrEditor ? handleToggleSimulation : undefined}
     >
+      {/* Role & Persona Preview Bar (Admin/Editor only) */}
+      {isSimulationActive && (
+        <RoleAndPeriodSelectorBar
+          activeRole={simRole}
+          onChangeRole={handleSimRoleChange}
+          selectedPeriodId={selectedPeriodId}
+          onChangePeriod={(pid) => setSelectedPeriodId(pid)}
+          periods={enterprisePeriods}
+          activePegawai={simPegawai}
+          onChangePegawai={(p) => setSimPegawai(p)}
+          allEmployees={allEmployees}
+        />
+      )}
       {/* Toast Alert */}
       {toast && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3 px-5 py-3 rounded-2xl shadow-xl bg-slate-900 text-white border border-slate-700 animate-fade-in text-xs font-bold">

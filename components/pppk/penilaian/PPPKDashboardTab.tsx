@@ -373,139 +373,254 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
       )}
 
       {/* 2. PEJABAT PENILAI VIEW: "PPPK YANG SAYA NILAI" */}
-      {activeRole === 'PEJABAT_PENILAI' && (
-        <div className="space-y-6">
-          <div className="bg-white p-5 rounded-2xl border border-blue-200 shadow-sm bg-gradient-to-r from-blue-50/50 to-white flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-600 text-white">
-                  Pejabat Penilai Kinerja
-                </span>
-                <span className="text-xs text-slate-500 font-bold">Bobot Nilai: 60%</span>
+      {activeRole === 'PEJABAT_PENILAI' && (() => {
+        const totalSubjek = myAssignedPppk.length;
+        const butuhRekan = myAssignedPppk.filter(a => !a.rekanPnsId || !a.rekanPppkId).length;
+        const sedangDinilai = myAssignedPppk.filter(a => a.status === 'DALAM_PENILAIAN' || a.status === 'DISETUJUI').length;
+        const sudahFinal = myAssignedPppk.filter(a => a.status === 'FINAL').length;
+
+        return (
+          <div className="space-y-6">
+            {/* Hero Header */}
+            <div className="bg-gradient-to-r from-blue-900 via-slate-900 to-indigo-950 text-white p-6 rounded-2xl shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-500 text-white">
+                    Dashboard Pejabat Penilai Kinerja
+                  </span>
+                  <span className="text-xs text-blue-200 font-bold">Bobot Penilaian Perilaku: 60% &bull; Hasil Kerja: 100%</span>
+                </div>
+                <h3 className="text-xl font-black mt-1.5">
+                  Ruang Kerja Penilaian Bawahan PPPK
+                </h3>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Pejabat Penilai: <strong className="text-white">{activePegawai?.nama || '-'}</strong> (NIP. {activePegawai?.nip || '-'}) &bull; {activePeriod?.name || 'Periode Aktif'}
+                </p>
               </div>
-              <h3 className="text-lg font-black text-slate-900 mt-1">
-                Daftar PPPK yang Saya Nilai
-              </h3>
-              <p className="text-xs text-slate-600">
-                Pejabat Penilai: <strong className="text-blue-900">{activePegawai?.nama || 'ACHMAD IQBAL TAUFIQ, S.H., M.H.'}</strong> | Anda dapat menilai multi-PPPK sekaligus.
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => safeNavigate('penetapan-penilai')}
+                  className="px-3.5 py-2 rounded-xl bg-white text-blue-950 font-black text-xs hover:bg-blue-50 transition-all flex items-center gap-1.5 shadow cursor-pointer"
+                >
+                  <i className="bi bi-people-fill"></i>
+                  Tetapkan Rekan 360°
+                </button>
+                <button
+                  type="button"
+                  onClick={() => safeNavigate('finalisasi')}
+                  className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs transition-all flex items-center gap-1.5 border border-blue-400/40 cursor-pointer"
+                >
+                  <i className="bi bi-lock-fill"></i>
+                  Panel Finalisasi
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-500 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-sm">
-                Total Subjek: <strong className="text-blue-600">{myAssignedPppk.length} PPPK</strong>
-              </span>
-            </div>
-          </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-              <h4 className="text-sm font-black text-slate-800">Tabel Penilaian Kinerja PPPK Terbimbing</h4>
-              <span className="text-xs text-slate-500">Lakukan penetapan rekan kerja, penilaian hasil kerja, dan penilaian perilaku</span>
+            {/* 4 KPI Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+                <div>
+                  <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">PPPK Terbimbing</p>
+                  <h4 className="text-2xl font-black text-slate-900 mt-1">{totalSubjek}</h4>
+                  <span className="text-[11px] text-slate-400">Pegawai pada periode ini</span>
+                </div>
+                <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-xl">
+                  <i className="bi bi-people-fill"></i>
+                </div>
+              </div>
+
+              <div className="bg-white p-4 rounded-2xl border border-amber-200/80 shadow-sm flex items-center justify-between bg-amber-50/20">
+                <div>
+                  <p className="text-[11px] font-bold text-amber-700 uppercase tracking-wider">Perlu Rekan 360°</p>
+                  <h4 className="text-2xl font-black text-amber-600 mt-1">{butuhRekan}</h4>
+                  <span className="text-[11px] text-amber-700/80">Belum lengkap PNS + PPPK</span>
+                </div>
+                <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center text-xl">
+                  <i className="bi bi-person-plus-fill"></i>
+                </div>
+              </div>
+
+              <div className="bg-white p-4 rounded-2xl border border-indigo-200/80 shadow-sm flex items-center justify-between bg-indigo-50/20">
+                <div>
+                  <p className="text-[11px] font-bold text-indigo-700 uppercase tracking-wider">Sedang Dinilai</p>
+                  <h4 className="text-2xl font-black text-indigo-600 mt-1">{sedangDinilai}</h4>
+                  <span className="text-[11px] text-indigo-700/80">Proses RHK & 28 Perilaku</span>
+                </div>
+                <div className="w-11 h-11 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center text-xl">
+                  <i className="bi bi-pencil-square"></i>
+                </div>
+              </div>
+
+              <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm flex items-center justify-between bg-emerald-50/20">
+                <div>
+                  <p className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">Final & Terkunci</p>
+                  <h4 className="text-2xl font-black text-emerald-600 mt-1">{sudahFinal}</h4>
+                  <span className="text-[11px] text-emerald-700/80">Siap cetak laporan resmi</span>
+                </div>
+                <div className="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-xl">
+                  <i className="bi bi-patch-check-fill"></i>
+                </div>
+              </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-100 text-slate-700 uppercase font-black tracking-wider text-[11px] border-b border-slate-200">
-                    <th className="py-3 px-4 w-12 text-center">No</th>
-                    <th className="py-3 px-4">Nama PPPK</th>
-                    <th className="py-3 px-4">Jabatan & Unit</th>
-                    <th className="py-3 px-4">Rekan PNS (20%)</th>
-                    <th className="py-3 px-4">Rekan PPPK (20%)</th>
-                    <th className="py-3 px-4 text-center">Status</th>
-                    <th className="py-3 px-4 text-center">Aksi Penilaian</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {myAssignedPppk.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-8 text-center text-slate-400 font-medium">
-                        Belum ada PPPK yang ditugaskan ke NIP Anda pada periode ini.
-                      </td>
+            {/* Subordinates Evaluation Table */}
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="p-4 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-black text-slate-800">Daftar PPPK yang Saya Nilai</h4>
+                  <p className="text-xs text-slate-500">Tetapkan rekan penilai 360°, nilai Rencana Hasil Kerja (RHK), isi 28 butir perilaku, dan finalisasi predikat.</p>
+                </div>
+                <span className="text-xs font-bold text-blue-700 bg-blue-50 px-3 py-1 rounded-xl border border-blue-200 self-start sm:self-center">
+                  {totalSubjek} Pegawai Dinilai
+                </span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-700 uppercase font-black tracking-wider text-[11px] border-b border-slate-200">
+                      <th className="py-3 px-4 w-12 text-center">No</th>
+                      <th className="py-3 px-4">Nama PPPK</th>
+                      <th className="py-3 px-4">Jabatan & Unit</th>
+                      <th className="py-3 px-4">Rekan PNS (20%)</th>
+                      <th className="py-3 px-4">Rekan PPPK (20%)</th>
+                      <th className="py-3 px-4 text-center">Skor Perilaku Saya</th>
+                      <th className="py-3 px-4 text-center">Predikat</th>
+                      <th className="py-3 px-4 text-center">Status</th>
+                      <th className="py-3 px-4 text-center">Aksi Penilaian</th>
                     </tr>
-                  ) : (
-                    myAssignedPppk.map((a, idx) => (
-                      <tr key={a.id} className="hover:bg-blue-50/40 transition-colors">
-                        <td className="py-3 px-4 text-center font-bold text-slate-500">{idx + 1}</td>
-                        <td className="py-3 px-4">
-                          <div className="font-bold text-slate-900">{a.pppkNama}</div>
-                          <div className="text-[11px] text-slate-500 font-mono">NIP: {a.pppkNip}</div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="text-slate-800 font-medium">{a.pppkJabatan}</div>
-                          <div className="text-[11px] text-slate-500">{a.pppkUnitKerja}</div>
-                        </td>
-                        <td className="py-3 px-4">
-                          {a.rekanPnsNama ? (
-                            <span className="font-semibold text-slate-800 flex items-center gap-1">
-                              <i className="bi bi-check-circle-fill text-emerald-500"></i>
-                              {a.rekanPnsNama}
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() => safeNavigate('penetapan-penilai', a.id)}
-                              className="text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 hover:bg-amber-100"
-                            >
-                              + Tetapkan Rekan PNS
-                            </button>
-                          )}
-                        </td>
-                        <td className="py-3 px-4">
-                          {a.rekanPppkNama ? (
-                            <span className="font-semibold text-slate-800 flex items-center gap-1">
-                              <i className="bi bi-check-circle-fill text-emerald-500"></i>
-                              {a.rekanPppkNama}
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() => safeNavigate('penetapan-penilai', a.id)}
-                              className="text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 hover:bg-amber-100"
-                            >
-                              + Tetapkan Rekan PPPK
-                            </button>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-center">
-                          <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                            a.status === 'FINAL' ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-100 text-indigo-800'
-                          }`}>
-                            {(a.status || '-').replace(/_/g, ' ')}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="flex items-center justify-center gap-1.5">
-                            <button
-                              onClick={() => safeNavigate('penilaian-hasil-kerja', a.id)}
-                              className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold text-[11px] border border-blue-200"
-                              title="Nilai Hasil Kerja (RHK)"
-                            >
-                              <i className="bi bi-file-earmark-check mr-1"></i> RHK
-                            </button>
-                            <button
-                              onClick={() => safeNavigate('penilaian-perilaku', a.id)}
-                              className="px-2.5 py-1 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 font-bold text-[11px] border border-purple-200"
-                              title="Nilai 28 Butir Perilaku"
-                            >
-                              <i className="bi bi-chat-square-quote mr-1"></i> Perilaku
-                            </button>
-                            <button
-                              onClick={() => safeNavigate('hasil-penilaian', a.id)}
-                              className="px-2.5 py-1 rounded-lg bg-slate-800 text-white hover:bg-slate-900 font-bold text-[11px]"
-                              title="Lihat Evaluasi Lengkap"
-                            >
-                              Detail
-                            </button>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {myAssignedPppk.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="py-10 px-4 text-center text-slate-500">
+                          <div className="space-y-1.5">
+                            <i className="bi bi-person-badge text-3xl text-slate-300 block"></i>
+                            <div className="font-bold text-slate-700">
+                              Belum ada pegawai PPPK yang ditugaskan kepada {activePegawai?.nama || 'Anda'} pada {activePeriod?.name || 'periode ini'}.
+                            </div>
+                            <p className="text-[11px] text-slate-400">
+                              Pastikan Anda memilih periode yang aktif (misalnya Semester I 2026) atau menunggu PPPK mengajukan usulan Pejabat Penilai.
+                            </p>
                           </div>
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                    ) : (
+                      myAssignedPppk.map((a, idx) => {
+                        let myBehaviorDoc: any = null;
+                        let evalPreview: any = null;
+                        try {
+                          myBehaviorDoc = getPenilaianPerilakuDoc(a.id, 'PEJABAT_PENILAI');
+                          evalPreview = calculateEvaluasiAkhir(a.id);
+                        } catch {
+                          // ignore if incomplete
+                        }
+
+                        return (
+                          <tr key={a.id} className="hover:bg-blue-50/40 transition-colors">
+                            <td className="py-3 px-4 text-center font-bold text-slate-500">{idx + 1}</td>
+                            <td className="py-3 px-4">
+                              <div className="font-bold text-slate-900">{a.pppkNama}</div>
+                              <div className="text-[11px] text-slate-500 font-mono">NIP: {a.pppkNip}</div>
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="text-slate-800 font-medium">{a.pppkJabatan}</div>
+                              <div className="text-[11px] text-slate-500">{a.pppkUnitKerja}</div>
+                            </td>
+                            <td className="py-3 px-4">
+                              {a.rekanPnsNama ? (
+                                <span className="font-semibold text-slate-800 flex items-center gap-1">
+                                  <i className="bi bi-check-circle-fill text-emerald-500"></i>
+                                  {a.rekanPnsNama}
+                                </span>
+                              ) : (
+                                <button
+                                  onClick={() => safeNavigate('penetapan-penilai', a.id)}
+                                  className="text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 hover:bg-amber-100 cursor-pointer"
+                                >
+                                  + Tetapkan Rekan PNS
+                                </button>
+                              )}
+                            </td>
+                            <td className="py-3 px-4">
+                              {a.rekanPppkNama ? (
+                                <span className="font-semibold text-slate-800 flex items-center gap-1">
+                                  <i className="bi bi-check-circle-fill text-emerald-500"></i>
+                                  {a.rekanPppkNama}
+                                </span>
+                              ) : (
+                                <button
+                                  onClick={() => safeNavigate('penetapan-penilai', a.id)}
+                                  className="text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 hover:bg-amber-100 cursor-pointer"
+                                >
+                                  + Tetapkan Rekan PPPK
+                                </button>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-center font-mono font-bold text-slate-800">
+                              {myBehaviorDoc?.rataRataScore
+                                ? `${Number(myBehaviorDoc.rataRataScore).toFixed(2)} / 5.00`
+                                : '-'}
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              {evalPreview?.predikatKinerja ? (
+                                <span className={`px-2 py-0.5 rounded-lg text-[11px] font-black ${
+                                  evalPreview.predikatKinerja === 'Sangat Baik'
+                                    ? 'bg-blue-100 text-blue-800'
+                                    : evalPreview.predikatKinerja === 'Baik'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}>
+                                  {evalPreview.predikatKinerja}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                                a.status === 'FINAL' ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-100 text-indigo-800'
+                              }`}>
+                                {(a.status || '-').replace(/_/g, ' ')}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                                <button
+                                  onClick={() => safeNavigate('penilaian-hasil-kerja', a.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold text-[11px] border border-blue-200 cursor-pointer"
+                                  title="Nilai Hasil Kerja (RHK)"
+                                >
+                                  <i className="bi bi-file-earmark-check mr-1"></i> RHK
+                                </button>
+                                <button
+                                  onClick={() => safeNavigate('penilaian-perilaku', a.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 font-bold text-[11px] border border-purple-200 cursor-pointer"
+                                  title="Nilai 28 Butir Perilaku"
+                                >
+                                  <i className="bi bi-chat-square-quote mr-1"></i> Perilaku
+                                </button>
+                                <button
+                                  onClick={() => safeNavigate('hasil-penilaian', a.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-800 text-white hover:bg-slate-900 font-bold text-[11px] cursor-pointer"
+                                  title="Lihat Evaluasi Lengkap"
+                                >
+                                  Hasil
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 3. PPPK DINILAI VIEW: "STATUS EVALUASI KINERJA SAYA" */}
       {(activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK') && (() => {

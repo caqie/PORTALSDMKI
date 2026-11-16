@@ -13,7 +13,8 @@ import {
   getPenilaianPerilakuDoc,
   savePenilaianPerilakuDoc,
   getPenugasanPenilaiList,
-  getMasterPeriods
+  getMasterPeriods,
+  isSameNip
 } from '../../../services/pppkPenilaianModuleService';
 
 interface PPPKPenilaianPerilakuTabProps {
@@ -87,62 +88,58 @@ export const PPPKPenilaianPerilakuTab: React.FC<PPPKPenilaianPerilakuTabProps> =
   const periodAssignments = useMemo(() => {
     const list = effectiveAssignments || [];
     if (!effectivePeriod) return list;
-    const filtered = list.filter(a => a && a.periodeId === effectivePeriod.id);
-    return filtered.length > 0 ? filtered : list;
+    return list.filter(a => a && a.periodeId === effectivePeriod.id);
   }, [effectiveAssignments, effectivePeriod]);
 
   const targetSelectedId = preselectedAssignmentId || selectedAssignmentId;
 
-  // Assignments filtered for the current evaluator
+  // Assignments strictly filtered for the current evaluator / role
   const relevantAssignments = useMemo(() => {
     const list = periodAssignments || [];
-    if (!activePegawai || activeRole === 'ADMIN') return list;
+    if (activeRole === 'ADMIN') return list;
+    if (!activePegawai) return [];
     if (activeRole === 'PNS_PENILAI' || activeRole === 'REKAN_PNS') {
-      const matched = list.filter(a => a && a.rekanPnsId === activePegawai.nip);
-      return matched.length > 0 ? matched : list;
+      return list.filter(a => a && (isSameNip(a.rekanPnsId, activePegawai.nip) || isSameNip(a.rekanPnsNip, activePegawai.nip)));
     }
     if (activeRole === 'PPPK_PENILAI' || activeRole === 'REKAN_PPPK') {
-      const matched = list.filter(a => a && a.rekanPppkId === activePegawai.nip);
-      return matched.length > 0 ? matched : list;
+      return list.filter(a => a && (isSameNip(a.rekanPppkId, activePegawai.nip) || isSameNip(a.rekanPppkNip, activePegawai.nip)));
     }
     if (activeRole === 'PEJABAT_PENILAI') {
-      const matched = list.filter(a => a && a.pejabatPenilaiId === activePegawai.nip);
-      return matched.length > 0 ? matched : list;
+      return list.filter(a => a && (isSameNip(a.pejabatPenilaiId, activePegawai.nip) || isSameNip(a.pejabatPenilaiNip, activePegawai.nip)));
     }
     if (activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK') {
-      const matched = list.filter(a => a && a.pppkDinilaiId === activePegawai.nip);
-      return matched.length > 0 ? matched : list;
+      return list.filter(a => a && (isSameNip(a.pppkDinilaiId, activePegawai.nip) || isSameNip(a.pppkNip, activePegawai.nip)));
     }
-    return list;
+    return [];
   }, [periodAssignments, activeRole, activePegawai]);
 
-  // Determine active target assignment
+  // Determine active target assignment (strictly within relevantAssignments)
   const defaultAssign = useMemo(() => {
-    const list = relevantAssignments.length > 0 ? relevantAssignments : periodAssignments || [];
     if (targetSelectedId) {
-      const matched = list.find(a => a && a.id === targetSelectedId);
+      const matched = relevantAssignments.find(a => a && a.id === targetSelectedId);
       if (matched) return matched;
     }
-    return list[0];
-  }, [relevantAssignments, periodAssignments, targetSelectedId]);
+    return relevantAssignments[0];
+  }, [relevantAssignments, targetSelectedId]);
 
   const [currentAssignId, setCurrentAssignId] = useState<string>(defaultAssign?.id || '');
 
   React.useEffect(() => {
-    if (defaultAssign?.id) {
-      setCurrentAssignId(defaultAssign.id);
+    if (targetSelectedId && relevantAssignments.some(a => a.id === targetSelectedId)) {
+      setCurrentAssignId(targetSelectedId);
+    } else if (!relevantAssignments.some(a => a.id === currentAssignId)) {
+      setCurrentAssignId(defaultAssign?.id || '');
     }
-  }, [defaultAssign?.id]);
+  }, [defaultAssign?.id, targetSelectedId, relevantAssignments, activeRole, activePegawai?.nip]);
 
   const activeAssignment = useMemo(() => {
-    const list = periodAssignments || [];
-    return list.find(a => a && a.id === currentAssignId) || defaultAssign;
-  }, [periodAssignments, currentAssignId, defaultAssign]);
+    return relevantAssignments.find(a => a && a.id === currentAssignId) || defaultAssign;
+  }, [relevantAssignments, currentAssignId, defaultAssign]);
 
   // Determine evaluator role for submission
   const evaluatorRole: PPPKRolePenilai = useMemo(() => {
-    if (activeRole === 'PNS_PENILAI') return 'PNS_PENILAI';
-    if (activeRole === 'PPPK_PENILAI') return 'PPPK_PENILAI';
+    if (activeRole === 'PNS_PENILAI' || activeRole === 'REKAN_PNS') return 'PNS_PENILAI';
+    if (activeRole === 'PPPK_PENILAI' || activeRole === 'REKAN_PPPK') return 'PPPK_PENILAI';
     return 'PEJABAT_PENILAI';
   }, [activeRole]);
 
@@ -166,12 +163,15 @@ export const PPPKPenilaianPerilakuTab: React.FC<PPPKPenilaianPerilakuTabProps> =
         setDoc(getPenilaianPerilakuDoc(activeAssignment.id, evaluatorRole));
       } catch (e) {
         console.error(e);
+        setDoc(undefined);
       }
+    } else {
+      setDoc(undefined);
     }
   }, [activeAssignment?.id, evaluatorRole]);
 
   // Check if finalized/locked
-  const isLocked = activeAssignment?.status === 'FINAL' || activeRole === 'PPPK_DINILAI';
+  const isLocked = !activeAssignment || activeAssignment?.status === 'FINAL' || activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK';
 
   // Questions for current active aspect
   const currentAspectQuestions = useMemo(() => {
@@ -279,6 +279,22 @@ export const PPPKPenilaianPerilakuTab: React.FC<PPPKPenilaianPerilakuTabProps> =
     }
   };
 
+  if (!activeAssignment) {
+    return (
+      <div className="bg-white p-10 rounded-3xl border border-slate-200 shadow-sm text-center space-y-3 animate-fade-in">
+        <div className="w-14 h-14 mx-auto rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center text-2xl border border-purple-100">
+          <i className="bi bi-clipboard2-x"></i>
+        </div>
+        <h3 className="text-lg font-black text-slate-900">
+          Belum Ada Pegawai PPPK untuk Penilaian Perilaku
+        </h3>
+        <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+          Pada periode <strong>{effectivePeriod?.year ? `${effectivePeriod.year} (Semester ${effectivePeriod.semester})` : 'aktif'}</strong>, belum ada penugasan penilaian perilaku 360° yang tertaut dengan akun <strong>{activePegawai?.nama || '-'}</strong>.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 animate-fade-in">
       
@@ -295,7 +311,7 @@ export const PPPKPenilaianPerilakuTab: React.FC<PPPKPenilaianPerilakuTabProps> =
             Penilaian Perilaku Kerja PPPK (360°)
           </h3>
           <p className="text-xs text-slate-600">
-            Subjek: <strong className="text-slate-900">{activeAssignment?.pppkNama}</strong> | Peran Penilai: <strong className="text-purple-700">{evaluatorRole} ({evaluatorRole === 'PEJABAT_PENILAI' ? 'Bobot 60%' : 'Bobot 20%'})</strong>
+            Subjek: <strong className="text-slate-900">{activeAssignment?.pppkNama || '-'}</strong> | Peran Penilai: <strong className="text-purple-700">{evaluatorRole} ({evaluatorRole === 'PEJABAT_PENILAI' ? 'Bobot 60%' : 'Bobot 20%'})</strong>
           </p>
         </div>
 
@@ -385,7 +401,7 @@ export const PPPKPenilaianPerilakuTab: React.FC<PPPKPenilaianPerilakuTabProps> =
           <div className="text-right">
             <span className="text-[11px] text-slate-400 uppercase font-bold">Rata-Rata Skor</span>
             <div className="text-2xl font-black text-amber-400">
-              {doc?.rataRataScore.toFixed(2) || '0.00'} <span className="text-xs text-slate-400">/ 5.00</span>
+              {(doc?.rataRataScore ?? 0).toFixed(2)} <span className="text-xs text-slate-400">/ 5.00</span>
             </div>
           </div>
           <div className="text-right border-l border-slate-800 pl-6">
