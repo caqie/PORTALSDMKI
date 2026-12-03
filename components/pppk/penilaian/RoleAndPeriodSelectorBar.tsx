@@ -1,5 +1,6 @@
 import React from 'react';
 import { EvaluationPeriod, Pegawai } from '../../../types';
+import { SearchablePegawaiSelect } from './SearchablePegawaiSelect';
 
 export type SimRole =
   | 'ADMIN'
@@ -61,15 +62,11 @@ export const RoleAndPeriodSelectorBar: React.FC<RoleAndPeriodSelectorBarProps> =
     if (setSelectedPeriodId) setSelectedPeriodId(id);
   };
 
-  const handlePegawaiChange = (nip: string) => {
-    const found = employeeList.find(e => e.nip === nip) || null;
+  const handlePegawaiChange = (nip: string, matched?: Pegawai) => {
+    const found = matched || employeeList.find(e => e.nip === nip) || null;
     if (onChangePegawai) onChangePegawai(found);
     if (setActivePegawaiNip) setActivePegawaiNip(nip);
   };
-
-  // Filter eligible employees for active simulator selection
-  const pppkList = employeeList.filter(p => (p.jenisPegawai || (p as any).status || (p as any).status_kepegawaian || '').toUpperCase().includes('PPPK'));
-  const pnsList = employeeList.filter(p => !(p.jenisPegawai || (p as any).status || (p as any).status_kepegawaian || '').toUpperCase().includes('PPPK'));
 
   const isRoleActive = (role: SimRole) => {
     if (activeRole === role) return true;
@@ -122,30 +119,19 @@ export const RoleAndPeriodSelectorBar: React.FC<RoleAndPeriodSelectorBarProps> =
             </select>
           </div>
 
-          {/* Persona Employee Selector */}
-          <div className="flex items-center gap-2 bg-slate-800/80 px-3 py-1.5 rounded-xl border border-slate-700">
-            <i className="bi bi-person-badge text-blue-400 text-xs"></i>
-            <span className="text-xs text-slate-400 font-semibold">Bertindak Sebagai:</span>
-            <select
+          {/* Searchable Persona Employee Selector */}
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-400 font-semibold hidden sm:inline">Bertindak Sebagai:</span>
+            <SearchablePegawaiSelect
+              options={employeeList}
               value={activePegawai?.nip || ''}
-              onChange={(e) => handlePegawaiChange(e.target.value)}
-              className="bg-transparent text-xs font-bold text-amber-300 border-none focus:outline-none cursor-pointer max-w-[200px] truncate"
-            >
-              <optgroup label="PPPK Dinilai" className="bg-slate-900 text-slate-400">
-                {pppkList.map(p => (
-                  <option key={p.nip} value={p.nip} className="bg-slate-900 text-amber-300">
-                    {p.nama} (PPPK)
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="Pejabat / Rekan PNS" className="bg-slate-900 text-slate-400">
-                {pnsList.map(p => (
-                  <option key={p.nip} value={p.nip} className="bg-slate-900 text-blue-300">
-                    {p.nama} (PNS)
-                  </option>
-                ))}
-              </optgroup>
-            </select>
+              onChange={(nip, matched) => handlePegawaiChange(nip, matched)}
+              placeholder="Ketik Nama atau NIP..."
+              searchPlaceholder="Ketik Nama atau NIP pegawai..."
+              allowClear={false}
+              variant="dark"
+              className="w-64"
+            />
           </div>
 
         </div>
@@ -230,7 +216,7 @@ export const RoleAndPeriodSelectorBar: React.FC<RoleAndPeriodSelectorBarProps> =
           <span>
             {activeRole === 'ADMIN' && 'Admin: Akses penuh monitoring progress, verifikasi usulan penilai, upload absensi bulk, pembukaan kembali evaluasi, audit log, & master data.'}
             {activeRole === 'PEJABAT_PENILAI' && 'Pejabat Penilai: Menilai multi-PPPK, menetapkan 1 Rekan PNS + 1 Rekan PPPK, menilai Hasil Kerja (RHK) & Perilaku 28 butir (bobot 60%).'}
-            {activeRole === 'PPPK_DINILAI' && 'PPPK yang Dinilai: Mengisi RHK & upload bukti dukung, mengusulkan Pejabat Penilai (Ketua Tim/Manajerial), dan melihat hasil akhir.'}
+            {activeRole === 'PPPK_DINILAI' && 'PPPK yang Dinilai: Mengusulkan Pejabat Penilai/Atasan Langsung, mengunggah dokumen SKP & mengisi RHK, serta melihat rekap kehadiran.'}
             {activeRole === 'PNS_PENILAI' && 'Rekan PNS: Hak akses terisolasi untuk menilai 28 butir perilaku kerja rekan PPPK secara objektif dan rahasia.'}
             {activeRole === 'PPPK_PENILAI' && 'Rekan PPPK: Hak akses terisolasi untuk menilai 28 butir perilaku kerja sesama rekan PPPK secara independen.'}
           </span>

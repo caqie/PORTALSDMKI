@@ -241,8 +241,19 @@ export const CatPPPKLoginPage: React.FC = () => {
       </main>
 
       {/* Footer Info */}
-      <footer className="text-center text-slate-500 text-[11px] py-4">
+      <footer className="text-center text-slate-500 text-[11px] py-4 space-y-1">
         <p>Direktorat Jenderal Kekayaan Intelektual &copy; {new Date().getFullYear()} &bull; Sistem CAT Evaluasi Kinerja Pegawai Pemerintah dengan Perjanjian Kerja</p>
+        <p>
+          Dikembangkan oleh{' '}
+          <a
+            href="https://caqiestudio.my.id"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-indigo-400 hover:text-indigo-300 font-semibold transition-colors"
+          >
+            caqiestudio
+          </a>
+        </p>
       </footer>
     </div>
   );

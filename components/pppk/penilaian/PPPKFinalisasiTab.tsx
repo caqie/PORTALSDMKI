@@ -10,8 +10,11 @@ import {
   finalisasiPenilaian,
   bukaKembaliPenilaian,
   getPenugasanPenilaiList,
-  getMasterPeriods
+  getMasterPeriods,
+  isSameNip,
+  isPejabatSubordinateAssignment
 } from '../../../services/pppkPenilaianModuleService';
+import { SearchableAssignmentSelect } from './SearchablePegawaiSelect';
 
 interface PPPKFinalisasiTabProps {
   activeRole: SimRole;
@@ -71,33 +74,58 @@ export const PPPKFinalisasiTab: React.FC<PPPKFinalisasiTabProps> = ({
   const periodAssignments = useMemo(() => {
     const list = effectiveAssignments || [];
     if (!effectivePeriod) return list;
-    const filtered = list.filter(a => a && a.periodeId === effectivePeriod.id);
-    return filtered.length > 0 ? filtered : list;
+    return list.filter(a => a && a.periodeId === effectivePeriod.id);
   }, [effectiveAssignments, effectivePeriod]);
 
+  const isPppkRole = activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK';
   const targetSelectedId = preselectedAssignmentId || selectedAssignmentId;
 
-  // Find target assignment
-  const defaultAssign = useMemo(() => {
+  const selectableAssignments = useMemo(() => {
     const list = periodAssignments || [];
-    if (targetSelectedId) {
-      return list.find(a => a && a.id === targetSelectedId) || list[0];
+    if (activeRole === 'ADMIN') return list;
+    if (!activePegawai) return [];
+    if (isPppkRole) {
+      return list.filter(a => a && (isSameNip(a.pppkDinilaiId, activePegawai.nip) || isSameNip(a.pppkNip, activePegawai.nip)));
     }
-    return list[0];
-  }, [periodAssignments, targetSelectedId]);
+    if (activeRole === 'PEJABAT_PENILAI') {
+      return list.filter(a => isPejabatSubordinateAssignment(a, activePegawai));
+    }
+    if (activeRole === 'PNS_PENILAI' || activeRole === 'REKAN_PNS') {
+      return list.filter(a => a && (isSameNip(a.rekanPnsId, activePegawai.nip) || isSameNip(a.rekanPnsNip, activePegawai.nip)));
+    }
+    if (activeRole === 'PPPK_PENILAI' || activeRole === 'REKAN_PPPK') {
+      return list.filter(a => a && (isSameNip(a.rekanPppkId, activePegawai.nip) || isSameNip(a.rekanPppkNip, activePegawai.nip)));
+    }
+    return [];
+  }, [periodAssignments, activeRole, activePegawai, isPppkRole]);
+
+  // Find target assignment (strictly within selectableAssignments)
+  const defaultAssign = useMemo(() => {
+    if (isPppkRole) return selectableAssignments[0];
+    if (targetSelectedId) {
+      return selectableAssignments.find(a => a && a.id === targetSelectedId) || selectableAssignments[0];
+    }
+    return selectableAssignments[0];
+  }, [selectableAssignments, targetSelectedId, isPppkRole]);
 
   const [currentAssignId, setCurrentAssignId] = useState<string>(defaultAssign?.id || '');
 
   React.useEffect(() => {
-    if (defaultAssign?.id && !currentAssignId) {
-      setCurrentAssignId(defaultAssign.id);
+    if (isPppkRole) {
+      setCurrentAssignId(defaultAssign?.id || '');
+      return;
     }
-  }, [defaultAssign?.id]);
+    if (targetSelectedId && selectableAssignments.some(a => a.id === targetSelectedId)) {
+      setCurrentAssignId(targetSelectedId);
+    } else if (!selectableAssignments.some(a => a.id === currentAssignId)) {
+      setCurrentAssignId(defaultAssign?.id || '');
+    }
+  }, [defaultAssign?.id, targetSelectedId, isPppkRole, activePegawai?.nip, effectivePeriod?.id, selectableAssignments]);
 
   const activeAssignment = useMemo(() => {
-    const list = periodAssignments || [];
-    return list.find(a => a && a.id === currentAssignId) || defaultAssign;
-  }, [periodAssignments, currentAssignId, defaultAssign]);
+    if (isPppkRole) return defaultAssign;
+    return selectableAssignments.find(a => a && a.id === currentAssignId) || defaultAssign;
+  }, [selectableAssignments, currentAssignId, defaultAssign, isPppkRole]);
 
   // Pre-finalization check
   const preCheck = useMemo(() => {
@@ -176,92 +204,102 @@ export const PPPKFinalisasiTab: React.FC<PPPKFinalisasiTabProps> = ({
             Finalisasi & Kunci Evaluasi PPPK
           </h3>
           <p className="text-xs text-slate-600">
-            Subjek: <strong className="text-slate-900">{activeAssignment?.pppkNama}</strong> | Periode {effectivePeriod?.semester} {effectivePeriod?.year}
+            Subjek: <strong className="text-slate-900">{activeAssignment?.pppkNama || activePegawai?.nama || '-'}</strong> | Unit: <strong className="text-slate-800">{activeAssignment?.pppkUnitKerja || activePegawai?.unitKerja || 'DJKI'}</strong> | Periode {effectivePeriod?.semester} {effectivePeriod?.year}
           </p>
         </div>
 
-        {/* Subjek Selector */}
-        {periodAssignments.length > 1 && (
-          <select
+        {/* Subjek Selector (Ketik Nama / NIP) */}
+        {!isPppkRole && selectableAssignments.length > 0 && (
+          <SearchableAssignmentSelect
+            assignments={selectableAssignments}
             value={currentAssignId}
-            onChange={(e) => setCurrentAssignId(e.target.value)}
-            className="px-3 py-2 bg-slate-50 rounded-xl border border-slate-300 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-rose-500"
-          >
-            {periodAssignments.map(a => (
-              <option key={a.id} value={a.id}>
-                {a.pppkNama} ({a.status})
-              </option>
-            ))}
-          </select>
+            onChange={(id) => setCurrentAssignId(id)}
+            placeholder="-- Pilih Subjek PPPK --"
+            searchPlaceholder="Ketik Nama atau NIP PPPK..."
+          />
         )}
       </div>
 
-      {/* Lock State Status Banner */}
-      {isFinal ? (
-        <div className="bg-emerald-50 border-2 border-emerald-500 p-6 rounded-3xl shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center text-2xl font-black shadow-md">
-                <i className="bi bi-shield-lock-fill"></i>
-              </div>
-              <div>
-                <span className="text-xs uppercase tracking-wider font-black text-emerald-800">
-                  Status Dokumen: FINAL & TERKUNCI
-                </span>
-                <h4 className="text-xl font-black text-emerald-950 mt-0.5">
-                  Evaluasi Kinerja Telah Difinalisasi
-                </h4>
-                <p className="text-xs text-emerald-800">
-                  Seluruh data Hasil Kerja, Nilai Perilaku 360°, dan Kehadiran telah dibekukan untuk penerbitan SK Evaluasi Kinerja Resmi.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => {
-                  if (onNavigateTab) {
-                    onNavigateTab('laporan', activeAssignment?.id);
-                  } else if (onFinalizedSuccess && activeAssignment?.id) {
-                    onFinalizedSuccess(activeAssignment.id);
-                  }
-                }}
-                className="px-4 py-2 rounded-xl bg-emerald-700 text-white font-black text-xs hover:bg-emerald-800 transition-all flex items-center gap-1.5 shadow"
-              >
-                <i className="bi bi-printer-fill"></i>
-                Cetak Dokumen Resmi
-              </button>
-
-              {activeRole === 'ADMIN' && (
-                <button
-                  type="button"
-                  onClick={() => setIsReopenModalOpen(true)}
-                  className="px-4 py-2 rounded-xl bg-rose-100 text-rose-800 hover:bg-rose-200 font-bold text-xs border border-rose-300 transition-all flex items-center gap-1.5"
-                >
-                  <i className="bi bi-unlock-fill text-rose-600"></i>
-                  Buka Kembali (Re-Open)
-                </button>
-              )}
-            </div>
+      {!activeAssignment ? (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-8 text-center space-y-3">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center text-2xl">
+            <i className="bi bi-shield-exclamation"></i>
           </div>
+          <h4 className="text-base font-black text-slate-900">
+            Belum Ada Penugasan Evaluasi untuk Difinalisasi
+          </h4>
+          <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+            Pada periode {effectivePeriod?.semester} {effectivePeriod?.year}, belum tersedia data penugasan PPPK yang sesuai dengan hak akses Anda.
+          </p>
         </div>
       ) : (
-        <div className="bg-amber-50 border border-amber-300 p-6 rounded-3xl shadow-sm space-y-2">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center text-xl font-bold">
-              <i className="bi bi-exclamation-triangle-fill"></i>
+        <>
+          {/* Lock State Status Banner */}
+          {isFinal ? (
+            <div className="bg-emerald-50 border-2 border-emerald-500 p-6 rounded-3xl shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center text-2xl font-black shadow-md">
+                    <i className="bi bi-shield-lock-fill"></i>
+                  </div>
+                  <div>
+                    <span className="text-xs uppercase tracking-wider font-black text-emerald-800">
+                      Status Dokumen: FINAL & TERKUNCI
+                    </span>
+                    <h4 className="text-xl font-black text-emerald-950 mt-0.5">
+                      Evaluasi Kinerja Telah Difinalisasi
+                    </h4>
+                    <p className="text-xs text-emerald-800">
+                      Seluruh data Hasil Kerja, Nilai Perilaku 360°, dan Kehadiran telah dibekukan untuk penerbitan SK Evaluasi Kinerja Resmi.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      if (onNavigateTab) {
+                        onNavigateTab('laporan', activeAssignment?.id);
+                      } else if (onFinalizedSuccess && activeAssignment?.id) {
+                        onFinalizedSuccess(activeAssignment.id);
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl bg-emerald-700 text-white font-black text-xs hover:bg-emerald-800 transition-all flex items-center gap-1.5 shadow"
+                  >
+                    <i className="bi bi-printer-fill"></i>
+                    Cetak Dokumen Resmi
+                  </button>
+
+                  {activeRole === 'ADMIN' && (
+                    <button
+                      type="button"
+                      onClick={() => setIsReopenModalOpen(true)}
+                      className="px-4 py-2 rounded-xl bg-rose-100 text-rose-800 hover:bg-rose-200 font-bold text-xs border border-rose-300 transition-all flex items-center gap-1.5"
+                    >
+                      <i className="bi bi-unlock-fill text-rose-600"></i>
+                      Buka Kembali (Re-Open)
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
-            <div>
-              <h4 className="text-sm font-black text-amber-950">
-                Dokumen Penilaian Belum Difinalisasi
-              </h4>
-              <p className="text-xs text-amber-800">
-                Pastikan seluruh 7 kriteria prasyarat di bawah telah terpenuhi sebelum mengunci evaluasi.
-              </p>
+          ) : (
+            <div className="bg-amber-50 border border-amber-300 p-6 rounded-3xl shadow-sm space-y-2">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center text-xl font-bold">
+                  <i className="bi bi-exclamation-triangle-fill"></i>
+                </div>
+                <div>
+                  <h4 className="text-sm font-black text-amber-950">
+                    Dokumen Penilaian Belum Difinalisasi
+                  </h4>
+                  <p className="text-xs text-amber-800">
+                    Pastikan seluruh 7 kriteria prasyarat di bawah telah terpenuhi sebelum mengunci evaluasi.
+                  </p>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          )}
 
       {/* Pre-Finalization Checklist Table */}
       {preCheck && (
@@ -337,6 +375,8 @@ export const PPPKFinalisasiTab: React.FC<PPPKFinalisasiTabProps> = ({
             </div>
           )}
         </div>
+      )}
+        </>
       )}
 
       {/* Confirmation Finalize Modal */}

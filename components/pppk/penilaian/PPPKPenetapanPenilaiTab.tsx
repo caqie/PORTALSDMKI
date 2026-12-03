@@ -16,9 +16,15 @@ import {
   updatePenugasanPenilai,
   deletePenugasanPenilai,
   resetRekanKerja,
-  isSameNip
+  isSameNip,
+  matchesNameOrNipQuery,
+  isPejabatSubordinateAssignment,
+  isSameUnitKerja,
+  isGenericRootUnit,
+  isPegawaiInSameUnitKerja
 } from '../../../services/pppkPenilaianModuleService';
 import { getAllEmployees } from '../../../services/pppkEvaluationService';
+import { SearchablePegawaiSelect, SearchableAssignmentSelect } from './SearchablePegawaiSelect';
 
 interface PPPKPenetapanPenilaiTabProps {
   activeRole: SimRole;
@@ -90,17 +96,80 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
     selectedAssignmentId || (periodAssignments[0]?.id ?? '')
   );
 
+  // Table filter & search states
+  const [tableSearchQuery, setTableSearchQuery] = useState<string>('');
+  const [tableUnitFilter, setTableUnitFilter] = useState<string>('ALL');
+  const [onlyMyUnitProposal, setOnlyMyUnitProposal] = useState<boolean>(false);
+  const [onlyUnitAddPppk, setOnlyUnitAddPppk] = useState<boolean>(true);
+
   const isPppkRole = activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK';
 
-  // Active targeted assignment (NEVER fall back to another employee for PPPK_DINILAI / PPPK)
-  const activeAssignment = useMemo(() => {
+  // Role-scoped assignments (PEJABAT_PENILAI sees ONLY their subordinates / unit scope)
+  const roleScopedAssignments = useMemo(() => {
     const list = periodAssignments || [];
+    if (activeRole === 'ADMIN') return list;
+    if (!activePegawai) return [];
+    if (activeRole === 'PEJABAT_PENILAI') {
+      return list.filter(a => isPejabatSubordinateAssignment(a, activePegawai, effectiveAllPegawai));
+    }
     if (isPppkRole) {
-      if (!activePegawai) return undefined;
-      return list.find(a => a && (isSameNip(a.pppkDinilaiId, activePegawai.nip) || isSameNip(a.pppkNip, activePegawai.nip)));
+      return list.filter(a => a && (isSameNip(a.pppkDinilaiId, activePegawai.nip) || isSameNip(a.pppkNip, activePegawai.nip)));
+    }
+    return [];
+  }, [periodAssignments, activeRole, activePegawai, effectiveAllPegawai, isPppkRole]);
+
+  // Distinct units for Admin filter
+  const unitOptions = useMemo(() => {
+    const set = new Set<string>();
+    (periodAssignments || []).forEach(a => {
+      if (a?.pppkUnitKerja) set.add(a.pppkUnitKerja);
+    });
+    (effectiveAllPegawai || []).forEach(e => {
+      if (e?.unitKerja && !isGenericRootUnit(e.unitKerja)) set.add(e.unitKerja);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [periodAssignments, effectiveAllPegawai]);
+
+  // Filtered table assignments (by Unit Kerja for Admin + Name/NIP search for Admin & Pejabat Penilai)
+  const filteredTableAssignments = useMemo(() => {
+    return (roleScopedAssignments || []).filter(a => {
+      if (!a) return false;
+      const matchUnit =
+        activeRole !== 'ADMIN' ||
+        tableUnitFilter === 'ALL' ||
+        isSameUnitKerja(a.pppkUnitKerja, tableUnitFilter) ||
+        a.pppkUnitKerja === tableUnitFilter;
+      const matchSearch = matchesNameOrNipQuery(tableSearchQuery, a.pppkNama, a.pppkNip, [
+        a.pejabatPenilaiNama,
+        a.pejabatPenilaiNip,
+        a.rekanPnsNama,
+        a.rekanPppkNama,
+        a.pppkUnitKerja,
+        a.pppkJabatan
+      ]);
+      return matchUnit && matchSearch;
+    });
+  }, [roleScopedAssignments, activeRole, tableUnitFilter, tableSearchQuery]);
+
+  // Active targeted assignment (NEVER fall back to another employee for PPPK_DINILAI / PPPK or outside Pejabat scope)
+  const activeAssignment = useMemo(() => {
+    const list = roleScopedAssignments || [];
+    if (isPppkRole) {
+      return list[0];
+    }
+    if (selectedAssignmentId && list.some(a => a && a.id === selectedAssignmentId)) {
+      return list.find(a => a && a.id === activeAssignId) || list.find(a => a && a.id === selectedAssignmentId) || list[0];
     }
     return list.find(a => a && a.id === activeAssignId) || list[0];
-  }, [periodAssignments, activeAssignId, isPppkRole, activePegawai]);
+  }, [roleScopedAssignments, activeAssignId, isPppkRole, selectedAssignmentId]);
+
+  React.useEffect(() => {
+    if (selectedAssignmentId && roleScopedAssignments.some(a => a.id === selectedAssignmentId)) {
+      setActiveAssignId(selectedAssignmentId);
+    } else if (!roleScopedAssignments.some(a => a.id === activeAssignId)) {
+      setActiveAssignId(roleScopedAssignments[0]?.id || '');
+    }
+  }, [selectedAssignmentId, roleScopedAssignments, activeRole, activePegawai?.nip]);
 
   // PPPK Form State for Usulkan Pejabat Penilai & Atasan
   const [jenisPejabat, setJenisPejabat] = useState<PPPKJenisPejabatPenilai>('KETUA_TIM_KERJA');
@@ -547,39 +616,39 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-600 text-white">
               Submenu 2
             </span>
-            <span className="text-xs text-slate-500 font-bold">Workflow Penetapan Penilai 360°</span>
+            <span className="text-xs text-slate-500 font-bold">
+              {isPppkRole ? 'Usulan Pejabat Penilai & Atasan Langsung' : 'Workflow Penetapan Penilai 360°'}
+            </span>
           </div>
           <h3 className="text-lg font-black text-slate-900 mt-1">
-            Penetapan Pejabat Penilai & Rekan Kerja
+            {isPppkRole ? 'Pejabat Penilai & Atasan Langsung' : 'Penetapan Pejabat Penilai & Rekan Kerja'}
           </h3>
           <p className="text-xs text-slate-600">
-            Setiap PPPK dinilai oleh 1 Pejabat Penilai (60%) + 1 Rekan PNS (20%) + 1 Rekan PPPK (20%).
+            {isPppkRole
+              ? 'Usulkan atau pantau penetapan Pejabat Penilai dan Atasan Langsung Anda pada periode penilaian ini.'
+              : 'Setiap PPPK dinilai oleh 1 Pejabat Penilai (60%) + 1 Rekan PNS (20%) + 1 Rekan PPPK (20%).'}
           </p>
         </div>
 
         {/* Selected Assignment Selector if Admin / Pejabat */}
-        {(activeRole === 'ADMIN' || activeRole === 'PEJABAT_PENILAI') && periodAssignments.length > 0 && (
-          <div className="flex items-center gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
+        {(activeRole === 'ADMIN' || activeRole === 'PEJABAT_PENILAI') && roleScopedAssignments.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
             <span className="text-xs font-bold text-slate-500">Pilih Subjek PPPK:</span>
-            <select
+            <SearchableAssignmentSelect
+              assignments={roleScopedAssignments}
               value={activeAssignment?.id || ''}
-              onChange={(e) => {
-                setActiveAssignId(e.target.value);
-                const a = periodAssignments.find(x => x.id === e.target.value);
+              onChange={(assignId) => {
+                setActiveAssignId(assignId);
+                const a = roleScopedAssignments.find(x => x.id === assignId);
                 if (a) {
                   setSelectedPnsNip(a.rekanPnsId || '');
                   setSelectedPppkNip(a.rekanPppkId || '');
                   setSelectedAtasanNip(a.atasanPejabatPenilaiId || '');
                 }
               }}
-              className="px-3 py-1 bg-white rounded-lg border border-slate-300 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              {periodAssignments.map(a => (
-                <option key={a.id} value={a.id}>
-                  {a.pppkNama} ({a.status})
-                </option>
-              ))}
-            </select>
+              placeholder="-- Pilih Subjek PPPK --"
+              searchPlaceholder="Ketik Nama atau NIP PPPK..."
+            />
           </div>
         )}
       </div>
@@ -590,7 +659,7 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
           <div className="p-4 bg-gradient-to-r from-indigo-950 to-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">
-                Susunan Tim Penilai Periode {effectivePeriod?.name || ''}
+                Pejabat Penilai Periode {effectivePeriod?.name || ''}
               </div>
               <h4 className="text-base font-black mt-0.5">
                 Informasi Penilai & Atasan Langsung ({activePegawai?.nama || '-'})
@@ -623,12 +692,11 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
             </div>
           )}
 
-          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Pejabat Penilai / Atasan Langsung */}
             <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200/80 space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-black uppercase tracking-wider text-blue-700">Pejabat Penilai / Atasan Langsung</span>
-                <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[9px] font-black">60%</span>
               </div>
               {activeAssignment?.pejabatPenilaiNama ? (
                 <>
@@ -664,44 +732,6 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
                 </div>
               )}
             </div>
-
-            {/* Rekan Kerja PNS 20% */}
-            <div className="p-4 rounded-xl bg-teal-50/60 border border-teal-200/80 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-black uppercase tracking-wider text-teal-700">Penilai 360° Rekan PNS</span>
-                <span className="px-1.5 py-0.5 rounded bg-teal-600 text-white text-[9px] font-black">20%</span>
-              </div>
-              {activeAssignment?.rekanPnsNama ? (
-                <>
-                  <div className="text-xs font-black text-slate-900">{activeAssignment.rekanPnsNama}</div>
-                  <div className="text-[11px] font-mono text-slate-500">NIP: {activeAssignment.rekanPnsNip || activeAssignment.rekanPnsId}</div>
-                  <div className="text-[11px] text-slate-600">{activeAssignment.rekanPnsJabatan}</div>
-                </>
-              ) : (
-                <div className="text-xs text-slate-500 py-2">
-                  Menunggu penetapan oleh Pejabat Penilai setelah usulan disetujui.
-                </div>
-              )}
-            </div>
-
-            {/* Rekan Kerja PPPK 20% */}
-            <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700">Penilai 360° Rekan PPPK</span>
-                <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black">20%</span>
-              </div>
-              {activeAssignment?.rekanPppkNama ? (
-                <>
-                  <div className="text-xs font-black text-slate-900">{activeAssignment.rekanPppkNama}</div>
-                  <div className="text-[11px] font-mono text-slate-500">NIP: {activeAssignment.rekanPppkNip || activeAssignment.rekanPppkId}</div>
-                  <div className="text-[11px] text-slate-600">{activeAssignment.rekanPppkJabatan}</div>
-                </>
-              ) : (
-                <div className="text-xs text-slate-500 py-2">
-                  Menunggu penetapan oleh Pejabat Penilai setelah usulan disetujui.
-                </div>
-              )}
-            </div>
           </div>
         </div>
       )}
@@ -714,11 +744,19 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
             activeAssignment.status === 'DALAM_PENILAIAN' ||
             activeAssignment.status === 'FINAL')
         );
-        const pejabatOptions = (pnsList.length > 0 ? pnsList : effectiveAllPegawai).filter(
+        const rawPejabatBase = (pnsList.length > 0 ? pnsList : effectiveAllPegawai).filter(
           p => !activePegawai || !isSameNip(p.nip, activePegawai.nip)
         );
-        const atasanOptions = (pnsList.length > 0 ? pnsList : effectiveAllPegawai).filter(
-          p => (!activePegawai || !isSameNip(p.nip, activePegawai.nip)) && (!selectedPejabatNip || !isSameNip(p.nip, selectedPejabatNip))
+        const hasSameUnitPejabat = Boolean(
+          activePegawai?.unitKerja &&
+          !isGenericRootUnit(activePegawai.unitKerja) &&
+          rawPejabatBase.some(p => isPegawaiInSameUnitKerja(p, activePegawai.unitKerja))
+        );
+        const pejabatOptions = (onlyMyUnitProposal && hasSameUnitPejabat)
+          ? rawPejabatBase.filter(p => isPegawaiInSameUnitKerja(p, activePegawai?.unitKerja))
+          : rawPejabatBase;
+        const atasanOptions = rawPejabatBase.filter(
+          p => !selectedPejabatNip || !isSameNip(p.nip, selectedPejabatNip)
         );
 
         return (
@@ -797,50 +835,56 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
                   </div>
                 </div>
 
-                {/* Select Pejabat Penilai / Atasan Langsung */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 max-w-4xl">
-                  <div className="space-y-2">
-                    <label className="text-xs font-black text-slate-700 uppercase tracking-wider block">
-                      1. Pilih Pejabat Penilai / Atasan Langsung <span className="text-rose-600">*</span>
+                {/* Select Pejabat Penilai / Atasan Langsung (Searchable by Name or NIP) */}
+                <div className="space-y-3 max-w-4xl">
+                  {hasSameUnitPejabat && (
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-indigo-800 bg-indigo-50 px-3 py-1.5 rounded-xl border border-indigo-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={onlyMyUnitProposal}
+                        onChange={(e) => setOnlyMyUnitProposal(e.target.checked)}
+                        className="rounded text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>Hanya tampilkan Pejabat dari Unit Kerja saya ({activePegawai?.unitKerja})</span>
                     </label>
-                    <select
-                      value={selectedPejabatNip}
-                      onChange={(e) => setSelectedPejabatNip(e.target.value)}
-                      required
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    >
-                      <option value="">-- Pilih Pejabat Penilai / Atasan Langsung --</option>
-                      {pejabatOptions.map(p => (
-                        <option key={p.nip} value={p.nip}>
-                          {p.nama} | NIP: {p.nip} | {p.jabatan}
-                        </option>
-                      ))}
-                    </select>
-                    <p className="text-[11px] text-slate-500">
-                      Menilai capaian RHK (Hasil Kerja), mengisi 28 butir perilaku (bobot 60%), dan menetapkan rekan penilai 360°.
-                    </p>
-                  </div>
+                  )}
 
-                  {/* Select Atasan Pejabat Penilai */}
-                  <div className="space-y-2">
-                    <label className="text-xs font-black text-slate-700 uppercase tracking-wider block">
-                      2. Pilih Atasan Pejabat Penilai (Opsional)
-                    </label>
-                    <select
-                      value={selectedPppkAtasanNip}
-                      onChange={(e) => setSelectedPppkAtasanNip(e.target.value)}
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    >
-                      <option value="">-- Pilih Atasan Pejabat Penilai (Opsional) --</option>
-                      {atasanOptions.map(p => (
-                        <option key={p.nip} value={p.nip}>
-                          {p.nama} | NIP: {p.nip} | {p.jabatan}
-                        </option>
-                      ))}
-                    </select>
-                    <p className="text-[11px] text-slate-500">
-                      Pejabat struktural setingkat lebih tinggi (mengetahui dokumen hasil evaluasi akhir).
-                    </p>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                    <div className="space-y-2">
+                      <label className="text-xs font-black text-slate-700 uppercase tracking-wider block">
+                        1. Pilih Pejabat Penilai / Atasan Langsung <span className="text-rose-600">*</span>
+                      </label>
+                      <SearchablePegawaiSelect
+                        options={pejabatOptions}
+                        value={selectedPejabatNip}
+                        onChange={(nip) => setSelectedPejabatNip(nip)}
+                        placeholder="-- Ketik Nama atau NIP Pejabat Penilai --"
+                        searchPlaceholder="Ketik Nama atau NIP Pejabat Penilai..."
+                        preferredUnitKerja={activePegawai?.unitKerja}
+                        required
+                      />
+                      <p className="text-[11px] text-slate-500">
+                        Menilai capaian RHK (Hasil Kerja), mengisi 28 butir perilaku (bobot 60%), dan menetapkan rekan penilai 360°.
+                      </p>
+                    </div>
+
+                    {/* Select Atasan Pejabat Penilai */}
+                    <div className="space-y-2">
+                      <label className="text-xs font-black text-slate-700 uppercase tracking-wider block">
+                        2. Pilih Atasan Pejabat Penilai (Opsional)
+                      </label>
+                      <SearchablePegawaiSelect
+                        options={atasanOptions}
+                        value={selectedPppkAtasanNip}
+                        onChange={(nip) => setSelectedPppkAtasanNip(nip)}
+                        placeholder="-- Ketik Nama atau NIP Atasan (Opsional) --"
+                        searchPlaceholder="Ketik Nama atau NIP Atasan Pejabat..."
+                        preferredUnitKerja={activePegawai?.unitKerja}
+                      />
+                      <p className="text-[11px] text-slate-500">
+                        Pejabat struktural setingkat lebih tinggi (mengetahui dokumen hasil evaluasi akhir).
+                      </p>
+                    </div>
                   </div>
                 </div>
 
@@ -879,23 +923,49 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
       {/* SECTION 2: ADMIN & PEJABAT PENILAI MANAGEMENT TABLE */}
       {(activeRole === 'ADMIN' || activeRole === 'PEJABAT_PENILAI') && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+          <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xs">
                 2
               </span>
-              <h4 className="text-sm font-black text-slate-800">
-                {activeRole === 'ADMIN'
-                  ? 'Daftar & Pengelolaan Penetapan Penilai 360° (Kewenangan Admin SDM)'
-                  : 'Daftar PPPK Terbimbing & Penetapan Rekan Kerja (Kewenangan Pejabat Penilai)'}
-              </h4>
+              <div>
+                <h4 className="text-sm font-black text-slate-800">
+                  {activeRole === 'ADMIN'
+                    ? 'Daftar & Pengelolaan Penetapan Penilai 360° (Kewenangan Admin SDM)'
+                    : 'Daftar PPPK Bawahan Anda & Penetapan Rekan Kerja'}
+                </h4>
+                {activeRole === 'PEJABAT_PENILAI' && activePegawai?.unitKerja && (
+                  <p className="text-[11px] text-slate-500">
+                    Unit Kerja: <strong className="text-slate-700">{activePegawai.unitKerja}</strong> (Hanya menampilkan bawahan langsung Anda)
+                  </p>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-3">
-              <span className="text-xs text-slate-500 font-bold hidden xl:inline">
-                {activeRole === 'ADMIN'
-                  ? 'Admin memiliki akses penuh untuk Buat Penugasan, Edit & Hapus penugasan'
-                  : 'Pejabat Penilai dapat menetapkan rekan kerja 360° & atasan'}
-              </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <i className="bi bi-search text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+                <input
+                  type="text"
+                  value={tableSearchQuery}
+                  onChange={(e) => setTableSearchQuery(e.target.value)}
+                  placeholder="Ketik Nama atau NIP..."
+                  className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500 w-52"
+                />
+              </div>
+
+              {activeRole === 'ADMIN' && (
+                <select
+                  value={tableUnitFilter}
+                  onChange={(e) => setTableUnitFilter(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 max-w-[210px]"
+                >
+                  <option value="ALL">Semua Unit Kerja</option>
+                  {unitOptions.map(u => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -905,6 +975,7 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
                   setAddPppkPeerNip('');
                   setAddAtasanNip('');
                   setAddInitialStatus('DISETUJUI');
+                  setOnlyUnitAddPppk(activeRole === 'PEJABAT_PENILAI' && !isGenericRootUnit(activePegawai?.unitKerja));
                   setAddModalOpen(true);
                 }}
                 className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md shadow-indigo-600/20 flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
@@ -927,17 +998,26 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {periodAssignments.length === 0 ? (
+                {filteredTableAssignments.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-6 text-center text-slate-400">Tidak ada usulan atau penugasan pada periode ini.</td>
+                    <td colSpan={5} className="py-8 text-center text-slate-400">
+                      {tableSearchQuery.trim()
+                        ? `Tidak ada data penugasan yang cocok dengan "${tableSearchQuery}".`
+                        : activeRole === 'PEJABAT_PENILAI'
+                        ? 'Belum ada bawahan PPPK yang ditugaskan kepada Anda pada periode ini. Klik "+ Tambah Penugasan Baru" untuk menambahkan bawahan dari unit kerja Anda.'
+                        : 'Tidak ada usulan atau penugasan pada periode ini.'}
+                    </td>
                   </tr>
                 ) : (
-                  periodAssignments.map(a => (
+                  filteredTableAssignments.map(a => (
                     <tr key={a.id} className="hover:bg-slate-50 transition-colors">
                       <td className="py-3 px-4">
                         <div className="font-bold text-slate-900">{a.pppkNama}</div>
                         <div className="text-slate-500 font-mono text-[11px]">NIP: {a.pppkNip}</div>
                         <div className="text-[11px] text-slate-600">{a.pppkJabatan}</div>
+                        {a.pppkUnitKerja && (
+                          <div className="text-[10px] text-indigo-700 font-semibold mt-0.5">{a.pppkUnitKerja}</div>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         <div className="font-bold text-indigo-900">{a.pejabatPenilaiNama}</div>
@@ -1082,20 +1162,14 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
                   </span>
                 </div>
 
-                <select
+                <SearchablePegawaiSelect
+                  options={pnsList.filter(p => !isSameNip(p.nip, activeAssignment.pppkDinilaiId))}
                   value={selectedPnsNip || activeAssignment.rekanPnsId || ''}
-                  onChange={(e) => setSelectedPnsNip(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-teal-300 text-xs font-bold text-slate-900 bg-white focus:ring-2 focus:ring-teal-500"
-                >
-                  <option value="">-- Pilih Rekan Kerja PNS --</option>
-                  {pnsList
-                    .filter(p => p.nip !== activeAssignment.pppkDinilaiId)
-                    .map(p => (
-                      <option key={p.nip} value={p.nip}>
-                        {p.nama} ({p.jabatan})
-                      </option>
-                    ))}
-                </select>
+                  onChange={(nip) => setSelectedPnsNip(nip)}
+                  placeholder="-- Ketik Nama atau NIP Rekan Kerja PNS --"
+                  searchPlaceholder="Ketik Nama atau NIP PNS..."
+                  preferredUnitKerja={activeAssignment.pppkUnitKerja}
+                />
 
                 <p className="text-[11px] text-teal-700/80">
                   Rekan kerja PNS yang ditunjuk akan mengisi kuesioner 28 pertanyaan perilaku secara independen.
@@ -1114,20 +1188,14 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
                   </span>
                 </div>
 
-                <select
+                <SearchablePegawaiSelect
+                  options={pppkList.filter(p => !isSameNip(p.nip, activeAssignment.pppkDinilaiId))}
                   value={selectedPppkNip || activeAssignment.rekanPppkId || ''}
-                  onChange={(e) => setSelectedPppkNip(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-purple-300 text-xs font-bold text-slate-900 bg-white focus:ring-2 focus:ring-purple-500"
-                >
-                  <option value="">-- Pilih Rekan Kerja PPPK --</option>
-                  {pppkList
-                    .filter(p => p.nip !== activeAssignment.pppkDinilaiId)
-                    .map(p => (
-                      <option key={p.nip} value={p.nip}>
-                        {p.nama} ({p.jabatan})
-                      </option>
-                    ))}
-                </select>
+                  onChange={(nip) => setSelectedPppkNip(nip)}
+                  placeholder="-- Ketik Nama atau NIP Rekan Kerja PPPK --"
+                  searchPlaceholder="Ketik Nama atau NIP PPPK..."
+                  preferredUnitKerja={activeAssignment.pppkUnitKerja}
+                />
 
                 <p className="text-[11px] text-purple-700/80">
                   Rekan kerja PPPK tidak boleh merupakan pegawai yang sedang dinilai (harus rekan sejawat lain).
@@ -1141,18 +1209,14 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
               <label className="text-xs font-black text-slate-700 uppercase tracking-wider block">
                 Atasan Pejabat Penilai Kinerja (Mengetahui Dokumen Evaluasi):
               </label>
-              <select
+              <SearchablePegawaiSelect
+                options={pnsList}
                 value={selectedAtasanNip || activeAssignment.atasanPejabatPenilaiId || ''}
-                onChange={(e) => setSelectedAtasanNip(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-900 bg-white focus:ring-2 focus:ring-indigo-500"
-              >
-                <option value="">-- Pilih Atasan Pejabat Penilai --</option>
-                {pnsList.map(p => (
-                  <option key={p.nip} value={p.nip}>
-                    {p.nama} | {p.pangkat || 'Pembina'} | {p.jabatan}
-                  </option>
-                ))}
-              </select>
+                onChange={(nip) => setSelectedAtasanNip(nip)}
+                placeholder="-- Ketik Nama atau NIP Atasan Pejabat Penilai --"
+                searchPlaceholder="Ketik Nama atau NIP Atasan..."
+                preferredUnitKerja={activeAssignment.pppkUnitKerja}
+              />
             </div>
 
             <div className="flex items-center justify-between pt-2 flex-wrap gap-3">
@@ -1267,17 +1331,15 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
                   
                   <div className="space-y-1">
                     <label className="font-bold text-slate-700">Pejabat Penilai:</label>
-                    <select
+                    <SearchablePegawaiSelect
+                      options={effectiveAllPegawai}
                       value={editPejabatNip}
-                      onChange={(e) => setEditPejabatNip(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500"
-                    >
-                      {effectiveAllPegawai.map(p => (
-                        <option key={p.nip} value={p.nip}>
-                          {p.nama} ({p.nip}) - {p.jabatan}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(nip) => setEditPejabatNip(nip)}
+                      placeholder="-- Ketik Nama atau NIP Pejabat Penilai --"
+                      searchPlaceholder="Ketik Nama atau NIP..."
+                      preferredUnitKerja={editTarget.pppkUnitKerja}
+                      allowClear={false}
+                    />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1318,18 +1380,14 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
                     <span className="w-2 h-2 rounded-full bg-blue-600"></span>
                     Rekan Kerja PNS (Bobot 20%):
                   </label>
-                  <select
+                  <SearchablePegawaiSelect
+                    options={pnsList.filter(p => !isSameNip(p.nip, editTarget.pppkNip))}
                     value={editPnsNip}
-                    onChange={(e) => setEditPnsNip(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-medium focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="">-- Belum Ditetapkan / Kosongkan --</option>
-                    {pnsList.map(p => (
-                      <option key={p.nip} value={p.nip}>
-                        {p.nama} ({p.nip}) - {p.jabatan}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(nip) => setEditPnsNip(nip)}
+                    placeholder="-- Ketik Nama / NIP Rekan PNS --"
+                    searchPlaceholder="Ketik Nama atau NIP PNS..."
+                    preferredUnitKerja={editTarget.pppkUnitKerja}
+                  />
                 </div>
 
                 <div className="space-y-1">
@@ -1337,36 +1395,28 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
                     <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
                     Rekan Kerja PPPK (Bobot 20%):
                   </label>
-                  <select
+                  <SearchablePegawaiSelect
+                    options={pppkList.filter(p => !isSameNip(p.nip, editTarget.pppkNip))}
                     value={editPppkNip}
-                    onChange={(e) => setEditPppkNip(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-medium focus:ring-2 focus:ring-emerald-500"
-                  >
-                    <option value="">-- Belum Ditetapkan / Kosongkan --</option>
-                    {pppkList.map(p => (
-                      <option key={p.nip} value={p.nip}>
-                        {p.nama} ({p.nip}) - {p.jabatan}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(nip) => setEditPppkNip(nip)}
+                    placeholder="-- Ketik Nama / NIP Rekan PPPK --"
+                    searchPlaceholder="Ketik Nama atau NIP PPPK..."
+                    preferredUnitKerja={editTarget.pppkUnitKerja}
+                  />
                 </div>
               </div>
 
               {/* Atasan Pejabat Penilai */}
               <div className="space-y-1">
                 <label className="font-bold text-slate-700">Atasan Pejabat Penilai (Mengetahui Dokumen):</label>
-                <select
+                <SearchablePegawaiSelect
+                  options={effectiveAllPegawai}
                   value={editAtasanNip}
-                  onChange={(e) => setEditAtasanNip(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-medium focus:ring-2 focus:ring-purple-500"
-                >
-                  <option value="">-- Belum Ditentukan / Sesuai Default --</option>
-                  {effectiveAllPegawai.map(p => (
-                    <option key={p.nip} value={p.nip}>
-                      {p.nama} ({p.nip}) - {p.jabatan}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(nip) => setEditAtasanNip(nip)}
+                  placeholder="-- Ketik Nama / NIP Atasan Pejabat --"
+                  searchPlaceholder="Ketik Nama atau NIP Atasan..."
+                  preferredUnitKerja={editTarget.pppkUnitKerja}
+                />
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">
@@ -1423,30 +1473,45 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
             <form onSubmit={handleSaveAdd} className="space-y-4 text-xs">
               
               {/* Pegawai PPPK yang Dinilai */}
-              <div className="space-y-1.5">
-                <label className="font-black text-slate-700 uppercase tracking-wider block">
-                  1. Pegawai PPPK yang Dinilai: <span className="text-rose-600">*</span>
-                </label>
-                <select
-                  value={addPppkNip}
-                  onChange={(e) => setAddPppkNip(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="">-- Pilih Pegawai PPPK --</option>
-                  {pppkList.map(p => (
-                    <option key={p.nip} value={p.nip}>
-                      {p.nama} (NIP: {p.nip}) - {p.jabatan}
-                    </option>
-                  ))}
-                  {/* Fallback to all employees if pppkList empty */}
-                  {pppkList.length === 0 && effectiveAllPegawai.map(p => (
-                    <option key={p.nip} value={p.nip}>
-                      {p.nama} (NIP: {p.nip}) - {p.jabatan}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {(() => {
+                const baseAddPppk = pppkList.length > 0 ? pppkList : effectiveAllPegawai;
+                const scopedAddPppk =
+                  activeRole === 'PEJABAT_PENILAI' &&
+                  onlyUnitAddPppk &&
+                  activePegawai?.unitKerja &&
+                  !isGenericRootUnit(activePegawai.unitKerja)
+                    ? baseAddPppk.filter(p => isPegawaiInSameUnitKerja(p, activePegawai.unitKerja))
+                    : baseAddPppk;
+                return (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <label className="font-black text-slate-700 uppercase tracking-wider block">
+                        1. Pegawai PPPK yang Dinilai: <span className="text-rose-600">*</span>
+                      </label>
+                      {activeRole === 'PEJABAT_PENILAI' && activePegawai?.unitKerja && !isGenericRootUnit(activePegawai.unitKerja) && (
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={onlyUnitAddPppk}
+                            onChange={(e) => setOnlyUnitAddPppk(e.target.checked)}
+                            className="rounded text-indigo-600"
+                          />
+                          <span>Hanya Unit Kerja Saya ({activePegawai.unitKerja})</span>
+                        </label>
+                      )}
+                    </div>
+                    <SearchablePegawaiSelect
+                      options={scopedAddPppk}
+                      value={addPppkNip}
+                      onChange={(nip) => setAddPppkNip(nip)}
+                      placeholder="-- Ketik Nama atau NIP Pegawai PPPK --"
+                      searchPlaceholder="Ketik Nama atau NIP PPPK..."
+                      preferredUnitKerja={activePegawai?.unitKerja}
+                      required
+                    />
+                  </div>
+                );
+              })()}
 
               {/* Jenis Pejabat Penilai */}
               <div className="space-y-1.5">
@@ -1497,19 +1562,17 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
                   <span>3. Pejabat Penilai Kinerja (Bobot 60%): <span className="text-rose-600">*</span></span>
                   <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">Atasan Langsung</span>
                 </label>
-                <select
+                <SearchablePegawaiSelect
+                  options={effectiveAllPegawai}
                   value={addPejabatNip}
-                  onChange={(e) => setAddPejabatNip(e.target.value)}
+                  onChange={(nip) => setAddPejabatNip(nip)}
+                  placeholder="-- Ketik Nama atau NIP Pejabat Penilai --"
+                  searchPlaceholder="Ketik Nama atau NIP Pejabat..."
+                  preferredUnitKerja={activePegawai?.unitKerja}
+                  disabled={activeRole === 'PEJABAT_PENILAI'}
+                  allowClear={activeRole === 'ADMIN'}
                   required
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="">-- Pilih Pejabat Penilai --</option>
-                  {effectiveAllPegawai.map(p => (
-                    <option key={p.nip} value={p.nip}>
-                      {p.nama} (NIP: {p.nip}) - {p.jabatan}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
 
               {/* Penilai Perilaku 360 Box */}
@@ -1530,18 +1593,14 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
                     <label className="font-bold text-blue-900 text-[11px] block">
                       Rekan Kerja PNS (Bobot 20%):
                     </label>
-                    <select
+                    <SearchablePegawaiSelect
+                      options={pnsList}
                       value={addPnsNip}
-                      onChange={(e) => setAddPnsNip(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-blue-200 bg-white font-medium text-slate-900 focus:ring-2 focus:ring-blue-500"
-                    >
-                      <option value="">-- Pilih Rekan PNS (Opsional saat ini) --</option>
-                      {pnsList.map(p => (
-                        <option key={p.nip} value={p.nip}>
-                          {p.nama} ({p.jabatan})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(nip) => setAddPnsNip(nip)}
+                      placeholder="-- Ketik Nama / NIP Rekan PNS --"
+                      searchPlaceholder="Ketik Nama atau NIP PNS..."
+                      preferredUnitKerja={activePegawai?.unitKerja}
+                    />
                   </div>
 
                   {/* Rekan PPPK */}
@@ -1549,18 +1608,14 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
                     <label className="font-bold text-emerald-900 text-[11px] block">
                       Rekan Kerja PPPK (Bobot 20%):
                     </label>
-                    <select
+                    <SearchablePegawaiSelect
+                      options={pppkList.filter(p => !addPppkNip || !isSameNip(p.nip, addPppkNip))}
                       value={addPppkPeerNip}
-                      onChange={(e) => setAddPppkPeerNip(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-white font-medium text-slate-900 focus:ring-2 focus:ring-emerald-500"
-                    >
-                      <option value="">-- Pilih Rekan PPPK (Opsional saat ini) --</option>
-                      {pppkList.map(p => (
-                        <option key={p.nip} value={p.nip}>
-                          {p.nama} ({p.jabatan})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(nip) => setAddPppkPeerNip(nip)}
+                      placeholder="-- Ketik Nama / NIP Rekan PPPK --"
+                      searchPlaceholder="Ketik Nama atau NIP PPPK..."
+                      preferredUnitKerja={activePegawai?.unitKerja}
+                    />
                   </div>
                 </div>
               </div>
@@ -1570,18 +1625,14 @@ export const PPPKPenetapanPenilaiTab: React.FC<PPPKPenetapanPenilaiTabProps> = (
                 <label className="font-black text-slate-700 uppercase tracking-wider block">
                   4. Atasan Pejabat Penilai (Opsional / Koordinator / Direktur):
                 </label>
-                <select
+                <SearchablePegawaiSelect
+                  options={effectiveAllPegawai}
                   value={addAtasanNip}
-                  onChange={(e) => setAddAtasanNip(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 font-medium text-slate-900 focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="">-- Pilih Atasan Pejabat (Opsional) --</option>
-                  {effectiveAllPegawai.map(p => (
-                    <option key={p.nip} value={p.nip}>
-                      {p.nama} ({p.jabatan})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(nip) => setAddAtasanNip(nip)}
+                  placeholder="-- Ketik Nama / NIP Atasan Pejabat (Opsional) --"
+                  searchPlaceholder="Ketik Nama atau NIP Atasan..."
+                  preferredUnitKerja={activePegawai?.unitKerja}
+                />
               </div>
 
               {/* Status Penugasan */}

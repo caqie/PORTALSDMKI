@@ -1083,6 +1083,9 @@ const AppContent = () => {
                     <Route path="/settings" element={<SettingsPage />} />
                     <Route path="/logs" element={<ActivityLogPage />} />
                     <Route path="/absensi-online" element={<AbsensiOnlinePage />} />
+                    <Route path="/rekap-absensi" element={<RekapAbsensiPage />} />
+                    <Route path="/uang-makan" element={<UangMakanPage />} />
+                    <Route path="/uang-makan/*" element={<UangMakanPage />} />
                     <Route path="/evaluasi-pppk/*" element={<EvaluasiPPPKApp />} />
                     <Route path="/evaluasi-pppk" element={<EvaluasiPPPKApp />} />
                     <Route path="/EvaluasiPPPK/*" element={<EvaluasiPPPKApp />} />

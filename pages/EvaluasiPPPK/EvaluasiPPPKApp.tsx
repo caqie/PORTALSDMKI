@@ -58,9 +58,17 @@ import { PPPKFinalisasiTab } from '../../components/pppk/penilaian/PPPKFinalisas
 import { PPPKRiwayatPenilaianTab } from '../../components/pppk/penilaian/PPPKRiwayatPenilaianTab';
 import { PPPKLaporanTab } from '../../components/pppk/penilaian/PPPKLaporanTab';
 import { PPPKPengaturanPeriodeTab } from '../../components/pppk/penilaian/PPPKPengaturanPeriodeTab';
+import { PPPKManajemenUserTab } from '../../components/pppk/penilaian/PPPKManajemenUserTab';
+import {
+  getPppkSessionToken,
+  clearPppkSessionToken,
+  fetchPppkSessionMe,
+  changePppkPassword,
+  loginEvaluasiPppk
+} from '../../services/pppkUserService';
 
 export const EvaluasiPPPKApp: React.FC = () => {
-  const { user, logout, isAuthenticated, isSuperadmin } = useAuth();
+  const { user, logout, updateUser, isAuthenticated, isSuperadmin } = useAuth();
 
   // Load employee master list and periods
   const [allEmployees, setAllEmployees] = useState<Pegawai[]>(() => getAllEmployees());
@@ -93,7 +101,7 @@ export const EvaluasiPPPKApp: React.FC = () => {
     user?.role === 'Superadmin' ||
     (Array.isArray(user?.roles) && user.roles.includes('Superadmin'))
   );
-  const isAdministratorOrEditor = Boolean(
+  const isPortalAdminOrEditor = Boolean(
     isUserSuperadmin ||
     user?.role === 'Admin SDM' ||
     user?.role === 'Admin' ||
@@ -108,6 +116,10 @@ export const EvaluasiPPPKApp: React.FC = () => {
       user.roles.includes('Admin Pengelolaan Karier') ||
       user.roles.includes('Admin Pengembangan Kompetensi')
     ))
+  );
+  const isAdministratorOrEditor = Boolean(
+    isPortalAdminOrEditor ||
+    user?.pppkRoleOverride === 'ADMIN'
   );
   const [isSimulationMode, setIsSimulationMode] = useState<boolean>(false);
   const isSimulationActive = isAdministratorOrEditor && isSimulationMode;
@@ -155,25 +167,16 @@ export const EvaluasiPPPKApp: React.FC = () => {
     const roles: SimRole[] = [];
     const userNip = realPegawai?.nip || user?.nip || '';
 
-    // 1. Administrator SDM / Editor Otoritas Sistem
-    const isAdminSDM = Boolean(
-      isUserSuperadmin ||
-      user?.role === 'Admin SDM' ||
-      user?.role === 'Admin' ||
-      user?.role === 'Administrator' ||
-      user?.role === 'Editor' ||
-      (Array.isArray(user?.roles) && (
-        user.roles.includes('Superadmin') ||
-        user.roles.includes('Admin SDM') ||
-        user.roles.includes('Admin') ||
-        user.roles.includes('Editor') ||
-        user.roles.includes('Admin Perencanaan & Layanan') ||
-        user.roles.includes('Admin Pengelolaan Karier') ||
-        user.roles.includes('Admin Pengembangan Kompetensi')
-      ))
-    );
-    if (isAdminSDM) {
+    // 1. Administrator SDM / Editor / Admin Evaluasi PPPK
+    if (isAdministratorOrEditor) {
       roles.push('ADMIN');
+    }
+
+    // Explicit role override from Evaluasi PPPK User Management
+    if (user?.pppkRoleOverride === 'PEJABAT_PENILAI') {
+      roles.push('PEJABAT_PENILAI');
+    } else if (user?.pppkRoleOverride === 'PPPK_DINILAI') {
+      roles.push('PPPK_DINILAI');
     }
 
     // 2. Pejabat Penilai Kinerja (Atasan Langsung)
@@ -213,7 +216,7 @@ export const EvaluasiPPPKApp: React.FC = () => {
 
     // Fallback if no specific role matched:
     if (roles.length === 0) {
-      if (isAdminSDM) {
+      if (isAdministratorOrEditor) {
         roles.push('ADMIN');
       } else if (isPppkEmployee) {
         roles.push('PPPK_DINILAI');
@@ -224,7 +227,7 @@ export const EvaluasiPPPKApp: React.FC = () => {
     }
 
     return Array.from(new Set(roles));
-  }, [realPegawai, user, isUserSuperadmin, assignments]);
+  }, [realPegawai, user, isAdministratorOrEditor, assignments]);
 
   // Selected active role
   const [selectedRealRole, setSelectedRealRole] = useState<SimRole | null>(null);
@@ -242,6 +245,7 @@ export const EvaluasiPPPKApp: React.FC = () => {
   // Active Tab & URL syncing
   const getInitialTabFromUrl = (): string => {
     const path = window.location.pathname.toLowerCase();
+    if (path.includes('manajemen-user')) return 'manajemen-user';
     if (path.includes('penetapan')) return 'penetapan-penilai';
     if (path.includes('hasil-kerja')) return 'penilaian-hasil-kerja';
     if (path.includes('perilaku')) return 'penilaian-perilaku';
@@ -258,7 +262,30 @@ export const EvaluasiPPPKApp: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<string>(getInitialTabFromUrl);
 
+  const isPppkDinilaiRole = activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK';
+  const restrictedForPppkDinilai = ['hasil-penilaian', 'finalisasi', 'riwayat-penilaian', 'penilaian-perilaku', 'laporan', 'manajemen-user', 'pengaturan-periode', 'koreksi', 'audit-log'];
+  const adminOnlyTabs = ['manajemen-user', 'pengaturan-periode', 'koreksi', 'audit-log'];
+
+  React.useEffect(() => {
+    if (
+      (isPppkDinilaiRole && restrictedForPppkDinilai.includes(activeTab)) ||
+      (activeRole !== 'ADMIN' && adminOnlyTabs.includes(activeTab))
+    ) {
+      setActiveTab('dashboard');
+      try {
+        window.history.replaceState(null, '', '/EvaluasiPPPK');
+      } catch (e) {}
+    }
+  }, [isPppkDinilaiRole, activeRole, activeTab]);
+
   const handleSelectTab = (tabId: string) => {
+    if (
+      (isPppkDinilaiRole && restrictedForPppkDinilai.includes(tabId)) ||
+      (activeRole !== 'ADMIN' && adminOnlyTabs.includes(tabId))
+    ) {
+      setActiveTab('dashboard');
+      return;
+    }
     setActiveTab(tabId);
     // Sync browser address bar with standalone namespace prefix
     const newPath = tabId === 'dashboard' ? '/EvaluasiPPPK' : `/EvaluasiPPPK/${tabId}`;
@@ -275,10 +302,109 @@ export const EvaluasiPPPKApp: React.FC = () => {
   };
 
   const handleLogout = () => {
+    clearPppkSessionToken();
     logout();
     try {
       window.history.pushState(null, '', '/EvaluasiPPPK/login');
     } catch (e) {}
+  };
+
+  // Password Change Modal (Self-Service & Mandatory First-Login Enforcement)
+  const [isChangePasswordModalOpen, setIsChangePasswordModalOpen] = useState(false);
+  const [cpCurrentPassword, setCpCurrentPassword] = useState('');
+  const [cpNewPassword, setCpNewPassword] = useState('');
+  const [cpConfirmPassword, setCpConfirmPassword] = useState('');
+  const [cpShowPasswords, setCpShowPasswords] = useState(false);
+  const [cpLoading, setCpLoading] = useState(false);
+  const [cpError, setCpError] = useState('');
+
+  // Verify live directory session when an in-memory Bearer token is present
+  useEffect(() => {
+    if (!isAuthenticated || !getPppkSessionToken()) return;
+    let cancelled = false;
+    fetchPppkSessionMe()
+      .then((me) => {
+        if (cancelled) return;
+        const nextMustChange = Boolean(me.mustChangePassword);
+        const nextOverride = me.user?.roleOverride;
+        if (
+          Boolean(user?.mustChangePassword) !== nextMustChange ||
+          (nextOverride && user?.pppkRoleOverride !== nextOverride)
+        ) {
+          updateUser({
+            mustChangePassword: nextMustChange,
+            pppkRoleOverride: nextOverride ?? user?.pppkRoleOverride
+          });
+        }
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        if (err?.status === 403) {
+          clearPppkSessionToken();
+          logout();
+          showToast(err?.message || 'Akun Anda telah dinonaktifkan oleh Administrator.', 'error');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated]);
+
+  const isMandatoryPasswordGateOpen = Boolean(isAuthenticated && user?.mustChangePassword);
+
+  const openSelfServiceChangePassword = () => {
+    setCpCurrentPassword('');
+    setCpNewPassword('');
+    setCpConfirmPassword('');
+    setCpShowPasswords(false);
+    setCpError('');
+    setIsChangePasswordModalOpen(true);
+  };
+
+  const handleSubmitPasswordUpdate = async (e: React.FormEvent, isForcedGate: boolean) => {
+    e.preventDefault();
+    setCpError('');
+
+    const cur = cpCurrentPassword.trim();
+    const next = cpNewPassword.trim();
+    const conf = cpConfirmPassword.trim();
+
+    if (next.length < 6) {
+      setCpError('Kata sandi baru minimal 6 karakter.');
+      return;
+    }
+    if (next !== conf) {
+      setCpError('Konfirmasi kata sandi baru tidak sama.');
+      return;
+    }
+
+    const needsReauth = !getPppkSessionToken() || !isForcedGate;
+    if (needsReauth && !cur) {
+      setCpError('Silakan masukkan kata sandi saat ini terlebih dahulu.');
+      return;
+    }
+
+    setCpLoading(true);
+    try {
+      if (!getPppkSessionToken() && user?.nip) {
+        await loginEvaluasiPppk(user.nip, cur);
+      }
+      await changePppkPassword({
+        currentPassword: isForcedGate ? undefined : cur,
+        newPassword: next,
+        confirmPassword: conf
+      });
+      updateUser({ mustChangePassword: false });
+      setIsChangePasswordModalOpen(false);
+      setCpCurrentPassword('');
+      setCpNewPassword('');
+      setCpConfirmPassword('');
+      showToast('Kata sandi berhasil diperbarui.', 'success');
+    } catch (err: any) {
+      setCpError(err?.message || 'Gagal memperbarui kata sandi.');
+    } finally {
+      setCpLoading(false);
+    }
   };
 
   const refreshAllData = useCallback(() => {
@@ -404,11 +530,12 @@ export const EvaluasiPPPKApp: React.FC = () => {
       onChangePeriod={(pid) => setSelectedPeriodId(pid)}
       onLogout={handleLogout}
       onReturnToPortal={handleReturnToPortal}
-      canReturnToPortal={isAdministratorOrEditor}
+      canReturnToPortal={isPortalAdminOrEditor}
       pendingCorrectionCount={pendingCorrections}
       pendingAssignmentCount={pendingAssignments}
       isSimulationActive={isSimulationActive}
       onToggleSimulation={isAdministratorOrEditor ? handleToggleSimulation : undefined}
+      onOpenChangePassword={openSelfServiceChangePassword}
     >
       {/* Role & Persona Preview Bar (Admin/Editor only) */}
       {isSimulationActive && (
@@ -454,6 +581,7 @@ export const EvaluasiPPPKApp: React.FC = () => {
           selectedPeriod={currentPeriod}
           selectedPeriodId={selectedPeriodId}
           assignments={assignments}
+          allEmployees={allEmployees}
           onNavigateTab={(tabKey, assignmentId) => {
             if (assignmentId) setSelectedAssignmentId(assignmentId);
             handleSelectTab(tabKey);
@@ -538,7 +666,7 @@ export const EvaluasiPPPKApp: React.FC = () => {
         />
       )}
 
-      {activeTab === 'hasil-penilaian' && (
+      {activeTab === 'hasil-penilaian' && !isPppkDinilaiRole && (
         <PPPKHasilPenilaianTab
           activeRole={activeRole}
           activePegawai={activePegawai}
@@ -561,7 +689,7 @@ export const EvaluasiPPPKApp: React.FC = () => {
         />
       )}
 
-      {activeTab === 'finalisasi' && (
+      {activeTab === 'finalisasi' && !isPppkDinilaiRole && (
         <PPPKFinalisasiTab
           activeRole={activeRole}
           activePegawai={activePegawai}
@@ -615,6 +743,16 @@ export const EvaluasiPPPKApp: React.FC = () => {
         />
       )}
 
+      {activeTab === 'manajemen-user' && activeRole === 'ADMIN' && (
+        <PPPKManajemenUserTab
+          activeRole={activeRole}
+          activePegawai={activePegawai}
+          allEmployees={allEmployees}
+          currentUserNip={user?.nip}
+          showToast={showToast}
+        />
+      )}
+
       {activeTab === 'pengaturan-periode' && (
         <PPPKPengaturanPeriodeTab
           activeRole={activeRole}
@@ -628,6 +766,209 @@ export const EvaluasiPPPKApp: React.FC = () => {
 
       {activeTab === 'audit-log' && (
         <EvaluasiPPPKAuditTab />
+      )}
+
+      {/* Mandatory First-Login Password Change Overlay */}
+      {isMandatoryPasswordGateOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4">
+            <div className="space-y-1">
+              <div className="text-xs font-semibold text-amber-700">Keamanan Akun · Wajib Diperbarui</div>
+              <h3 className="text-base font-bold text-slate-900">Buat Kata Sandi Pribadi Baru</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Akun <span className="font-semibold text-slate-900">{user?.name}</span> ({user?.nip}) masih menggunakan kata sandi default atau baru direset. Silakan tetapkan kata sandi pribadi minimal 6 karakter sebelum mengakses evaluasi.
+              </p>
+            </div>
+
+            {cpError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                {cpError}
+              </div>
+            )}
+
+            <form onSubmit={(e) => handleSubmitPasswordUpdate(e, true)} className="space-y-3.5">
+              {!getPppkSessionToken() && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Kata Sandi Saat Ini / Default
+                  </label>
+                  <input
+                    type={cpShowPasswords ? 'text' : 'password'}
+                    value={cpCurrentPassword}
+                    onChange={(e) => setCpCurrentPassword(e.target.value)}
+                    placeholder="Masukkan kata sandi default Anda"
+                    autoComplete="current-password"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    required
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Kata Sandi Baru
+                </label>
+                <input
+                  type={cpShowPasswords ? 'text' : 'password'}
+                  value={cpNewPassword}
+                  onChange={(e) => setCpNewPassword(e.target.value)}
+                  placeholder="Minimal 6 karakter (bukan sandi default)"
+                  autoComplete="new-password"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Konfirmasi Kata Sandi Baru
+                </label>
+                <input
+                  type={cpShowPasswords ? 'text' : 'password'}
+                  value={cpConfirmPassword}
+                  onChange={(e) => setCpConfirmPassword(e.target.value)}
+                  placeholder="Ulangi kata sandi baru"
+                  autoComplete="new-password"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  required
+                />
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cpShowPasswords}
+                  onChange={(e) => setCpShowPasswords(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Tampilkan kata sandi</span>
+              </label>
+
+              <div className="pt-2 flex items-center justify-between gap-2.5 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  disabled={cpLoading}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Keluar
+                </button>
+                <button
+                  type="submit"
+                  disabled={cpLoading}
+                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {cpLoading ? 'Menyimpan...' : 'Simpan Kata Sandi Baru'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Self-Service Ubah Kata Sandi Modal */}
+      {isChangePasswordModalOpen && !isMandatoryPasswordGateOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Ubah Kata Sandi</h3>
+                <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                  NIP: {user?.nip || '-'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsChangePasswordModalOpen(false)}
+                aria-label="Tutup dialog ubah kata sandi"
+                className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <i className="bi bi-x-lg"></i>
+              </button>
+            </div>
+
+            <form onSubmit={(e) => handleSubmitPasswordUpdate(e, false)} className="p-6 space-y-4">
+              {cpError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                  {cpError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Kata Sandi Saat Ini
+                </label>
+                <input
+                  type={cpShowPasswords ? 'text' : 'password'}
+                  value={cpCurrentPassword}
+                  onChange={(e) => setCpCurrentPassword(e.target.value)}
+                  placeholder="Masukkan kata sandi lama"
+                  autoComplete="current-password"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Kata Sandi Baru
+                </label>
+                <input
+                  type={cpShowPasswords ? 'text' : 'password'}
+                  value={cpNewPassword}
+                  onChange={(e) => setCpNewPassword(e.target.value)}
+                  placeholder="Minimal 6 karakter"
+                  autoComplete="new-password"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Konfirmasi Kata Sandi Baru
+                </label>
+                <input
+                  type={cpShowPasswords ? 'text' : 'password'}
+                  value={cpConfirmPassword}
+                  onChange={(e) => setCpConfirmPassword(e.target.value)}
+                  placeholder="Ulangi kata sandi baru"
+                  autoComplete="new-password"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  required
+                />
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cpShowPasswords}
+                  onChange={(e) => setCpShowPasswords(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Tampilkan kata sandi</span>
+              </label>
+
+              <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setIsChangePasswordModalOpen(false)}
+                  disabled={cpLoading}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={cpLoading}
+                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {cpLoading ? 'Menyimpan...' : 'Simpan Kata Sandi'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
     </EvaluasiPPPKLayout>

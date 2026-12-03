@@ -13,7 +13,11 @@ import {
   updateAbsensiDetailRow,
   deleteAbsensiDetailRow,
   isSameNip,
-  normalizeNipDigits
+  normalizeNipDigits,
+  matchesNameOrNipQuery,
+  isPejabatSubordinateAssignment,
+  isSameUnitKerja,
+  isGenericRootUnit
 } from '../../../services/pppkPenilaianModuleService';
 import { parsePresensiFilesForPPPK } from '../../../services/pppkPresensiParserService';
 
@@ -59,6 +63,7 @@ export const PPPKPenilaianKehadiranTab: React.FC<PPPKPenilaianKehadiranTabProps>
     }
   });
   const [searchQuery, setSearchQuery] = useState('');
+  const [unitFilter, setUnitFilter] = useState<string>('ALL');
   const [isUploading, setIsUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState('');
   const [parseErrors, setParseErrors] = useState<string[]>([]);
@@ -171,24 +176,38 @@ export const PPPKPenilaianKehadiranTab: React.FC<PPPKPenilaianKehadiranTabProps>
       const myAssigns = (assignments || []).filter(a =>
         a &&
         (!activePid || a.periodeId === activePid) &&
-        (isSameNip(a.pejabatPenilaiId, activePegawai.nip) || isSameNip(a.pejabatPenilaiNip, activePegawai.nip))
+        isPejabatSubordinateAssignment(a, activePegawai)
       );
       const allowedNips = new Set(myAssigns.map(a => normalizeNipDigits(a.pppkDinilaiId || a.pppkNip)).filter(Boolean));
-      return rows.filter(r => allowedNips.has(normalizeNipDigits(r.nip)));
+      return rows.filter(r =>
+        allowedNips.has(normalizeNipDigits(r.nip)) ||
+        (!isGenericRootUnit(activePegawai.unitKerja) && isSameUnitKerja(r.unitKerja, activePegawai.unitKerja) && myAssigns.length === 0)
+      );
     }
     return rows;
   }, [rows, isPppkRole, activeRole, activePegawai, assignments, selectedPeriod?.id, selectedPeriodId]);
 
-  // Filtered rows (search applies for Admin / Pejabat Penilai)
+  const availableUnits = useMemo(() => {
+    const set = new Set<string>();
+    roleScopedRows.forEach(r => {
+      if (r.unitKerja && r.unitKerja.trim()) set.add(r.unitKerja.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [roleScopedRows]);
+
+  // Filtered rows (search + unit filter apply for Admin / Pejabat Penilai)
   const filteredRows = useMemo(() => {
     if (isPppkRole) return roleScopedRows;
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return roleScopedRows;
-    return roleScopedRows.filter(r =>
-      (r.nama || '').toLowerCase().includes(q) ||
-      (r.nip || '').toLowerCase().includes(q)
-    );
-  }, [roleScopedRows, searchQuery, isPppkRole]);
+    return roleScopedRows.filter(r => {
+      const matchSearch = matchesNameOrNipQuery(searchQuery, r.nama, r.nip, [r.unitKerja, r.jabatan]);
+      const matchUnit =
+        activeRole !== 'ADMIN' ||
+        unitFilter === 'ALL' ||
+        isSameUnitKerja(r.unitKerja, unitFilter) ||
+        r.unitKerja === unitFilter;
+      return matchSearch && matchUnit;
+    });
+  }, [roleScopedRows, searchQuery, unitFilter, isPppkRole, activeRole]);
 
   // Handle actual parsing of uploaded presensi files (.pdf, .xlsx, .xls, .csv)
   const handleFilesProcess = async (filesList: FileList | File[]) => {
@@ -631,13 +650,30 @@ export const PPPKPenilaianKehadiranTab: React.FC<PPPKPenilaianKehadiranTabProps>
           </h4>
 
           {!isPppkRole && (
-            <input
-              type="text"
-              placeholder="Cari Nama / NIP..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 w-52"
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              {activeRole === 'ADMIN' && availableUnits.length > 0 && (
+                <select
+                  value={unitFilter}
+                  onChange={(e) => setUnitFilter(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 focus:ring-2 focus:ring-emerald-500 max-w-[220px]"
+                >
+                  <option value="ALL">Semua Unit Kerja</option>
+                  {availableUnits.map(u => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              )}
+              <div className="relative">
+                <i className="bi bi-search absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                <input
+                  type="text"
+                  placeholder="Ketik Nama atau NIP..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 w-56"
+                />
+              </div>
+            </div>
           )}
         </div>
 
@@ -689,6 +725,7 @@ export const PPPKPenilaianKehadiranTab: React.FC<PPPKPenilaianKehadiranTabProps>
                   <td className="py-3 px-4">
                     <div className="font-bold text-slate-900">{r.nama}</div>
                     <div className="text-[11px] text-slate-500 font-mono">NIP: {r.nip}</div>
+                    {r.unitKerja && <div className="text-[10px] text-slate-500 truncate max-w-[220px]">{r.unitKerja}</div>}
                   </td>
                   <td className="py-3 px-2 text-center font-semibold">{r.totalHariKerja ?? r.hariKerja ?? 120}</td>
                   <td className="py-3 px-2 text-center font-bold text-emerald-700">{r.hadir}</td>

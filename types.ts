@@ -556,6 +556,9 @@ export interface AdminUser {
   activeRole?: SDMRole | string;
   foto?: string; 
   status?: 'Aktif' | 'Nonaktif'; 
+  mustChangePassword?: boolean;
+  pppkRoleOverride?: PPPKUserRoleOverride;
+  authSource?: 'PPPK_DIRECTORY' | 'PORTAL_SDM';
 }
 
 export interface TupoksiSDMItem {
@@ -1737,9 +1740,14 @@ export interface PPPKRhkItem {
   id: string;
   no: number;
   rencanaHasilKerja: string;
+  rhkAtasan?: string;
+  aspek?: string;
+  indikatorKinerja?: string;
   target: number;
+  targetTeks?: string;
   satuan: string;
   realisasi: number;
+  realisasiTeks?: string;
   satuanRealisasi?: string;
   buktiDukung: PPPKBuktiDukung[];
   keterangan?: string;
@@ -1749,12 +1757,18 @@ export interface PPPKRhkItem {
   umpanBalikPenilai?: string;
 }
 
+export interface PPPKSkpDocumentInfo extends PPPKBuktiDukung {
+  sumberEkstraksi?: 'PDF_TEXT' | 'VISION_AI' | 'MANUAL';
+  extractedCount?: number;
+}
+
 export interface PPPKPenilaianHasilKerjaDoc {
   id: string;
   penugasanId: string;
   periodeId: string;
   pppkId: string; // NIP
   items: PPPKRhkItem[];
+  skpDocument?: PPPKSkpDocumentInfo;
   ratingHasilKerjaFinal: 'DIATAS EKSPEKTASI' | 'SESUAI EKSPEKTASI' | 'DIBAWAH EKSPEKTASI';
   catatanPenilai?: string;
   status: 'DRAFT' | 'DIAJUKAN' | 'DINILAI' | 'FINAL';
@@ -1941,6 +1955,26 @@ export interface PPPKAuditLogRecord {
 
 export type PPPKAuditLogEntry = PPPKAuditLogRecord;
 
+export type PPPKUserStatus = 'AKTIF' | 'NONAKTIF';
+export type PPPKUserRoleOverride = 'AUTO' | 'ADMIN' | 'PEJABAT_PENILAI' | 'PPPK_DINILAI';
 
-
-
+export interface PPPKUserAccount {
+  nip: string;
+  nama: string;
+  jabatan: string;
+  unitKerja: string;
+  jenisPegawai: string;
+  pangkat?: string;
+  golRuang?: string;
+  foto?: string;
+  roleOverride: PPPKUserRoleOverride;
+  status: PPPKUserStatus;
+  mustChangePassword: boolean;
+  isDefaultPassword: boolean;
+  source: 'PEGAWAI_SYNC' | 'MANUAL';
+  passwordChangedAt?: string;
+  lastLoginAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy?: string;
+}

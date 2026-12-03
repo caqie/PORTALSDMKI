@@ -239,8 +239,19 @@ export const CatPPPKDashboardPage: React.FC = () => {
         </div>
       </div>
 
-      <footer className="text-center text-slate-600 text-[10px] py-4">
-        Direktorat Jenderal Kekayaan Intelektual &bull; Evaluasi & Uji Kompetensi PPPK
+      <footer className="text-center text-slate-600 text-[10px] py-4 space-y-1">
+        <p>Direktorat Jenderal Kekayaan Intelektual &bull; Evaluasi &amp; Uji Kompetensi PPPK</p>
+        <p>
+          Dikembangkan oleh{' '}
+          <a
+            href="https://caqiestudio.my.id"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-indigo-400 hover:text-indigo-300 font-semibold transition-colors"
+          >
+            caqiestudio
+          </a>
+        </p>
       </footer>
     </div>
   );

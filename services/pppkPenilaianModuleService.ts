@@ -108,6 +108,98 @@ export const isSameNip = (a?: string | null, b?: string | null): boolean => {
   return Boolean(na && nb && na === nb);
 };
 
+export const normalizeUnitKerja = (unit?: string | null): string => {
+  if (!unit) return '';
+  return String(unit)
+    .toLowerCase()
+    .replace(/[.,]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
+export const isGenericRootUnit = (unit?: string | null): boolean => {
+  const norm = normalizeUnitKerja(unit);
+  return (
+    !norm ||
+    norm === 'djki' ||
+    norm === 'direktorat jenderal kekayaan intelektual' ||
+    norm === 'kementerian hukum ri' ||
+    norm === 'kementerian hukum dan ham' ||
+    norm === 'kementerian hukum dan hak asasi manusia'
+  );
+};
+
+export const isSameUnitKerja = (unitA?: string | null, unitB?: string | null): boolean => {
+  const na = normalizeUnitKerja(unitA);
+  const nb = normalizeUnitKerja(unitB);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (!isGenericRootUnit(na) && !isGenericRootUnit(nb)) {
+    return na.includes(nb) || nb.includes(na);
+  }
+  return false;
+};
+
+export const matchesNameOrNipQuery = (
+  query: string,
+  nama?: string | null,
+  nip?: string | null,
+  extraFields: Array<string | null | undefined> = []
+): boolean => {
+  const q = (query || '').trim().toLowerCase();
+  if (!q) return true;
+
+  if ((nama || '').toLowerCase().includes(q)) return true;
+  if ((nip || '').toLowerCase().includes(q)) return true;
+
+  const qDigits = q.replace(/\D/g, '');
+  if (qDigits) {
+    const nipDigits = normalizeNipDigits(nip);
+    if (nipDigits && nipDigits.includes(qDigits)) return true;
+  }
+
+  return extraFields.some(f => (f || '').toLowerCase().includes(q));
+};
+
+export const isPejabatSubordinateAssignment = (
+  assignment: PPPKPenugasanPenilai | undefined | null,
+  pejabat: Pegawai | null,
+  allEmployees?: Pegawai[]
+): boolean => {
+  if (!assignment || !pejabat) return false;
+
+  const isDirectPejabat =
+    isSameNip(assignment.pejabatPenilaiId, pejabat.nip) ||
+    isSameNip(assignment.pejabatPenilaiNip, pejabat.nip);
+
+  if (isDirectPejabat) {
+    // Direct subordination always applies; if both have specific unitKerja, keep visible if assigned
+    return true;
+  }
+
+  // If assignment has no pejabatPenilai yet, allow Pejabat Penilai of the same specific unitKerja to see it
+  const hasAssignedPejabat = Boolean(assignment.pejabatPenilaiId || assignment.pejabatPenilaiNip);
+  if (!hasAssignedPejabat && !isGenericRootUnit(pejabat.unitKerja)) {
+    const empMatch = allEmployees?.find(e => isSameNip(e.nip, assignment.pppkNip || assignment.pppkDinilaiId));
+    const pppkUnit = empMatch?.unitKerja || assignment.pppkUnitKerja;
+    if (isSameUnitKerja(pppkUnit, pejabat.unitKerja)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+export const isPegawaiInSameUnitKerja = (
+  pegawai: Pegawai | undefined | null,
+  referenceUnit?: string | null
+): boolean => {
+  if (!pegawai) return false;
+  if (isGenericRootUnit(referenceUnit)) return true;
+  return isSameUnitKerja(pegawai.unitKerja, referenceUnit);
+};
+
+
 // ============================================================
 // 1. MASTER 28 PERTANYAAN BERAKHLAK (7 ASPEK X 4 PERTANYAAN)
 // ============================================================
@@ -2163,7 +2255,11 @@ export function generatePdfPenilaianHasilKerja(evalDoc: PPPKEvaluasiAkhirDoc): v
     i.rencanaHasilKerja,
     `${i.target} ${i.satuan}`,
     `${i.realisasi} ${i.satuanRealisasi || i.satuan}`,
-    i.buktiDukung && i.buktiDukung.length > 0 ? `${i.buktiDukung.length} Dokumen` : 'Tidak Ada',
+    hkDoc?.skpDocument
+      ? '1 Dokumen SKP'
+      : i.buktiDukung && i.buktiDukung.length > 0
+      ? '1 Dokumen SKP'
+      : 'Tidak Ada',
     i.ratingManual || i.ratingOtomatis
   ]);
 
@@ -2244,7 +2340,7 @@ export function validatePreFinalisasi(penugasanId: string) {
   const docPns = getPenilaianPerilakuDoc(penugasanId, 'PNS_PENILAI');
   const docPppk = getPenilaianPerilakuDoc(penugasanId, 'PPPK_PENILAI');
   const attRows = getAbsensiDetailRows();
-  const att = attRows.find(r => r.nip === assign?.pppkDinilaiId);
+  const att = attRows.find(r => isSameNip(r.nip, assign?.pppkDinilaiId) || isSameNip(r.nip, assign?.pppkNip));
 
   const checklist = [
     {

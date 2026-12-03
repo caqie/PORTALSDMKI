@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../AuthContext';
-import { fetchUsersFromSheets, fetchPegawaiFromSheets } from '../../spreadsheetService';
+import { fetchPegawaiFromSheets } from '../../spreadsheetService';
+import { loginEvaluasiPppk, changePppkPassword, clearPppkSessionToken } from '../../services/pppkUserService';
 import { DEFAULT_LOGO } from '../../constants';
-import { AdminUser, Pegawai } from '../../types';
+import { AdminUser } from '../../types';
 
 interface EvaluasiPPPKLoginPageProps {
   onSuccessLogin?: () => void;
@@ -18,6 +19,13 @@ export const EvaluasiPPPKLoginPage: React.FC<EvaluasiPPPKLoginPageProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // Mandatory first-login password change step
+  const [pendingUser, setPendingUser] = useState<AdminUser | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+
   const { login } = useAuth();
 
   const [systemLogo, setSystemLogo] = useState<string | null>(DEFAULT_LOGO);
@@ -43,76 +51,78 @@ export const EvaluasiPPPKLoginPage: React.FC<EvaluasiPPPKLoginPageProps> = ({
       return;
     }
 
-    const matchUser = (u: AdminUser) => {
-      const uNipRaw = (u.nip || '').trim();
-      const uNipDigits = uNipRaw.replace(/\D/g, '');
-      const identifierMatches =
-        (cleanNip.length > 0 && uNipDigits === cleanNip) ||
-        uNipRaw.toLowerCase() === rawIdentifierLower;
-      return identifierMatches && (u.password || '').trim() === cleanPassword;
-    };
-
     try {
-      // 1. Verifikasi kredensial pengguna dari spreadsheet
-      let users = await fetchUsersFromSheets();
-      let foundUser = users.find(matchUser);
+      const authRes = await loginEvaluasiPppk(rawIdentifier, cleanPassword);
 
-      if (!foundUser) {
-        // Coba sinkronisasi langsung jika belum ada di cache
-        try {
-          const freshUsers = await fetchUsersFromSheets(true);
-          if (freshUsers && freshUsers.length > 0) {
-            users = freshUsers;
-            foundUser = users.find(matchUser);
-          }
-        } catch (fetchErr) {
-          console.warn('Gagal bypass cache sheets:', fetchErr);
-        }
+      let resolvedUser: AdminUser;
+      if (authRes.portalUser) {
+        resolvedUser = {
+          id: authRes.portalUser.id || authRes.portalUser.nip,
+          nip: authRes.portalUser.nip,
+          name: authRes.portalUser.name,
+          role: authRes.portalUser.role || 'Viewer',
+          roles: authRes.portalUser.roles || [authRes.portalUser.role || 'Viewer'],
+          foto: authRes.portalUser.foto || authRes.user?.foto,
+          status: 'Aktif',
+          mustChangePassword: Boolean(authRes.mustChangePassword),
+          pppkRoleOverride: authRes.user?.roleOverride,
+          authSource: authRes.authSource || 'PORTAL_SDM'
+        };
+      } else if (authRes.user) {
+        const isOverrideAdmin = authRes.user.roleOverride === 'ADMIN';
+        const hasPortalAdmin = Boolean(authRes.portalAdminRole || (authRes.portalAdminRoles && authRes.portalAdminRoles.length > 0));
+        const derivedRole = authRes.portalAdminRole || (isOverrideAdmin ? 'Admin SDM' : 'Viewer');
+        const derivedRoles = authRes.portalAdminRoles && authRes.portalAdminRoles.length > 0
+          ? authRes.portalAdminRoles
+          : (isOverrideAdmin ? ['Admin SDM'] : ['Viewer']);
+        resolvedUser = {
+          id: authRes.user.nip,
+          nip: authRes.user.nip,
+          name: authRes.user.nama,
+          role: derivedRole,
+          roles: hasPortalAdmin ? derivedRoles : derivedRoles,
+          foto: authRes.user.foto,
+          status: authRes.user.status === 'NONAKTIF' ? 'Nonaktif' : 'Aktif',
+          mustChangePassword: Boolean(authRes.mustChangePassword),
+          pppkRoleOverride: authRes.user.roleOverride,
+          authSource: authRes.authSource || 'PPPK_DIRECTORY'
+        };
+      } else {
+        throw new Error('Data pengguna tidak ditemukan.');
       }
 
-      if (!foundUser) {
-        const userExists = users.some(u => {
-          const uNipRaw = (u.nip || '').trim();
-          const uNipDigits = uNipRaw.replace(/\D/g, '');
-          return (cleanNip.length > 0 && uNipDigits === cleanNip) || uNipRaw.toLowerCase() === rawIdentifierLower;
-        });
-        setError(
-          userExists
-            ? 'Kata sandi yang Anda masukkan tidak sesuai.'
-            : 'NIP atau Username tidak terdaftar dalam sistem.'
-        );
-        setLoading(false);
-        return;
-      }
-
-      if (foundUser.status === 'Nonaktif') {
-        setError('Akun Anda dinonaktifkan. Silakan hubungi Administrator SDM.');
-        setLoading(false);
-        return;
-      }
-
-      // 2. Ambil profil master pegawai DJKI untuk melengkapi data
+      // Enrich photo/name from master pegawai if available
       try {
         const pegawaiList = await fetchPegawaiFromSheets();
-        const foundDigits = (foundUser.nip || '').replace(/\D/g, '');
+        const foundDigits = (resolvedUser.nip || '').replace(/\D/g, '');
         const profileMatch = foundDigits
           ? pegawaiList.find(p => (p.nip || '').replace(/\D/g, '') === foundDigits)
           : undefined;
         if (profileMatch) {
-          foundUser = {
-            ...foundUser,
-            name: profileMatch.nama,
-            foto: profileMatch.foto
+          resolvedUser = {
+            ...resolvedUser,
+            name: profileMatch.nama || resolvedUser.name,
+            foto: profileMatch.foto || resolvedUser.foto
           };
         }
       } catch (pegErr) {
         console.warn('Gagal memuat profil pegawai:', pegErr);
       }
 
-      login(foundUser);
+      // Force immediate password change on default password / reset
+      if (authRes.mustChangePassword) {
+        setPendingUser(resolvedUser);
+        setNewPassword('');
+        setConfirmPassword('');
+        setError('');
+        setLoading(false);
+        return;
+      }
 
-      // Simpan rute Evaluasi PPPK aktif
-      sessionStorage.setItem('portal_last_path', '/EvaluasiPPPK');
+      login(resolvedUser);
+      try {
+        sessionStorage.setItem('portal_last_path', '/EvaluasiPPPK');
+      } catch (e) {}
 
       if (onSuccessLogin) {
         onSuccessLogin();
@@ -120,6 +130,48 @@ export const EvaluasiPPPKLoginPage: React.FC<EvaluasiPPPKLoginPageProps> = ({
     } catch (err: any) {
       console.error('Login Evaluasi PPPK error:', err);
       setError(err?.message || 'Terjadi kesalahan sistem saat memproses login.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleMandatoryPasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingUser) return;
+    setError('');
+
+    const cleanNew = newPassword.trim();
+    const cleanConfirm = confirmPassword.trim();
+
+    if (cleanNew.length < 6) {
+      setError('Kata sandi baru minimal 6 karakter.');
+      return;
+    }
+    if (cleanNew !== cleanConfirm) {
+      setError('Konfirmasi kata sandi baru tidak sama.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await changePppkPassword({
+        newPassword: cleanNew,
+        confirmPassword: cleanConfirm
+      });
+      const finalizedUser: AdminUser = {
+        ...pendingUser,
+        mustChangePassword: false
+      };
+      setPendingUser(null);
+      login(finalizedUser);
+      try {
+        sessionStorage.setItem('portal_last_path', '/EvaluasiPPPK');
+      } catch (e) {}
+      if (onSuccessLogin) {
+        onSuccessLogin();
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Gagal memperbarui kata sandi baru.');
     } finally {
       setLoading(false);
     }
@@ -266,13 +318,15 @@ export const EvaluasiPPPKLoginPage: React.FC<EvaluasiPPPKLoginPageProps> = ({
             
             <div className="mb-6">
               <div className="text-xs font-semibold text-indigo-300 mb-1">
-                Autentikasi Akun Kepegawaian
+                {pendingUser ? 'Keamanan Akun · Login Pertama' : 'Autentikasi Akun Kepegawaian'}
               </div>
               <h3 className="text-xl font-extrabold text-white tracking-tight">
-                Masuk ke Modul Evaluasi PPPK
+                {pendingUser ? 'Wajib Buat Kata Sandi Baru' : 'Masuk ke Modul Evaluasi PPPK'}
               </h3>
               <p className="text-xs text-slate-400 mt-1">
-                Masukkan NIP 18 digit dan kata sandi akun Portal SDM KI Anda.
+                {pendingUser
+                  ? `Halo ${pendingUser.name} (${pendingUser.nip}). Karena Anda masuk menggunakan kata sandi default, Anda wajib membuat kata sandi pribadi sebelum melanjutkan.`
+                  : 'Masukkan NIP 18 digit dan kata sandi akun Evaluasi PPPK atau akun Admin Portal SDM Anda.'}
               </p>
             </div>
 
@@ -284,79 +338,169 @@ export const EvaluasiPPPKLoginPage: React.FC<EvaluasiPPPKLoginPageProps> = ({
               </div>
             )}
 
-            {/* Login Form */}
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Nomor Induk Pegawai (NIP)
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                    <i className="bi bi-person-badge text-base"></i>
-                  </div>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={nip}
-                    onChange={(e) => setNip(e.target.value)}
-                    placeholder="Masukkan 18 digit NIP"
-                    disabled={loading}
-                    className="w-full pl-10 pr-4 py-3 bg-slate-950/80 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all"
-                    autoComplete="username"
-                    required
-                  />
+            {pendingUser ? (
+              <form onSubmit={handleMandatoryPasswordChange} className="space-y-4">
+                <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs leading-relaxed">
+                  Kata sandi baru minimal 6 karakter dan tidak boleh sama dengan kata sandi default sebelumnya.
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Kata Sandi
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                    <i className="bi bi-lock text-base"></i>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Kata Sandi Baru
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                      <i className="bi bi-shield-lock text-base"></i>
+                    </div>
+                    <input
+                      type={showNewPassword ? 'text' : 'password'}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Minimal 6 karakter"
+                      disabled={loading}
+                      className="w-full pl-10 pr-11 py-3 bg-slate-950/80 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all"
+                      autoComplete="new-password"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword(!showNewPassword)}
+                      aria-label={showNewPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                      className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+                    >
+                      <i className={`bi ${showNewPassword ? 'bi-eye-slash' : 'bi-eye'}`}></i>
+                    </button>
                   </div>
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Masukkan kata sandi"
-                    disabled={loading}
-                    className="w-full pl-10 pr-11 py-3 bg-slate-950/80 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all"
-                    autoComplete="current-password"
-                    required
-                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Konfirmasi Kata Sandi Baru
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                      <i className="bi bi-check2-circle text-base"></i>
+                    </div>
+                    <input
+                      type={showNewPassword ? 'text' : 'password'}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Ulangi kata sandi baru"
+                      disabled={loading}
+                      className="w-full pl-10 pr-4 py-3 bg-slate-950/80 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all"
+                      autoComplete="new-password"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
-                    className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+                    disabled={loading}
+                    onClick={() => {
+                      clearPppkSessionToken();
+                      setPendingUser(null);
+                      setError('');
+                    }}
+                    className="sm:w-1/3 py-3 px-4 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold transition-colors cursor-pointer"
                   >
-                    <i className={`bi ${showPassword ? 'bi-eye-slash' : 'bi-eye'}`}></i>
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="sm:w-2/3 py-3 px-5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white rounded-xl text-sm font-bold shadow-lg shadow-indigo-900/40 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {loading ? (
+                      <>
+                        <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                        <span>Menyimpan...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Simpan Sandi & Masuk</span>
+                        <i className="bi bi-arrow-right text-base"></i>
+                      </>
+                    )}
                   </button>
                 </div>
-              </div>
+              </form>
+            ) : (
+              /* Login Form */
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Nomor Induk Pegawai (NIP)
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                      <i className="bi bi-person-badge text-base"></i>
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={nip}
+                      onChange={(e) => setNip(e.target.value)}
+                      placeholder="Masukkan 18 digit NIP"
+                      disabled={loading}
+                      className="w-full pl-10 pr-4 py-3 bg-slate-950/80 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all"
+                      autoComplete="username"
+                      required
+                    />
+                  </div>
+                </div>
 
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-3.5 px-5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white rounded-xl text-sm font-bold shadow-lg shadow-indigo-900/40 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] disabled:opacity-50"
-                >
-                  {loading ? (
-                    <>
-                      <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                      <span>Memverifikasi Kredensial...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Masuk ke Ruang Evaluasi</span>
-                      <i className="bi bi-arrow-right text-base"></i>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Kata Sandi
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                      <i className="bi bi-lock text-base"></i>
+                    </div>
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Masukkan kata sandi"
+                      disabled={loading}
+                      className="w-full pl-10 pr-11 py-3 bg-slate-950/80 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all"
+                      autoComplete="current-password"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                      className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+                    >
+                      <i className={`bi ${showPassword ? 'bi-eye-slash' : 'bi-eye'}`}></i>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pt-2">
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full py-3.5 px-5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white rounded-xl text-sm font-bold shadow-lg shadow-indigo-900/40 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] disabled:opacity-50"
+                  >
+                    {loading ? (
+                      <>
+                        <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                        <span>Memverifikasi Kredensial...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Masuk ke Ruang Evaluasi</span>
+                        <i className="bi bi-arrow-right text-base"></i>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
 
             {/* Footer Guidance inside Card */}
             <div className="mt-6 pt-5 border-t border-white/10 space-y-2.5">
@@ -380,9 +524,20 @@ export const EvaluasiPPPKLoginPage: React.FC<EvaluasiPPPKLoginPageProps> = ({
       </main>
 
       {/* Quiet Institutional Footer */}
-      <footer className="relative z-10 w-full max-w-6xl mx-auto text-center py-2 border-t border-white/5">
-        <p className="text-[11px] text-slate-500 font-medium">
-          Portal Manajemen SDM DJKI · Kementerian Hukum Republik Indonesia · 2026
+      <footer className="relative z-10 w-full max-w-6xl mx-auto py-3 border-t border-white/5 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500 font-medium">
+        <p>
+          Portal Manajemen SDM DJKI · Kementerian Hukum Republik Indonesia · {new Date().getFullYear()}
+        </p>
+        <p>
+          Dikembangkan oleh{' '}
+          <a
+            href="https://caqiestudio.my.id"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-indigo-300 hover:text-indigo-200 font-semibold transition-colors"
+          >
+            caqiestudio
+          </a>
         </p>
       </footer>
 

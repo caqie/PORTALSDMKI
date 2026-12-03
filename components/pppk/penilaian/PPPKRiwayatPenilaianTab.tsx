@@ -10,7 +10,10 @@ import {
   calculateEvaluasiAkhir,
   getMasterPeriods,
   getPenugasanPenilaiList,
-  isSameNip
+  isSameNip,
+  matchesNameOrNipQuery,
+  isPejabatSubordinateAssignment,
+  isSameUnitKerja
 } from '../../../services/pppkPenilaianModuleService';
 
 interface PPPKRiwayatPenilaianTabProps {
@@ -37,6 +40,7 @@ export const PPPKRiwayatPenilaianTab: React.FC<PPPKRiwayatPenilaianTabProps> = (
   const [filterYear, setFilterYear] = useState<string>('ALL');
   const [filterSemester, setFilterSemester] = useState<string>('ALL');
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
+  const [filterUnit, setFilterUnit] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [previewDoc, setPreviewDoc] = useState<{ assign: PPPKPenugasanPenilai; doc: PPPKEvaluasiAkhirDoc } | null>(null);
@@ -62,6 +66,14 @@ export const PPPKRiwayatPenilaianTab: React.FC<PPPKRiwayatPenilaianTabProps> = (
 
   const isPppkRole = activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK';
 
+  const availableUnits = useMemo(() => {
+    const set = new Set<string>();
+    (effectiveAssignments || []).forEach(a => {
+      if (a?.pppkUnitKerja && a.pppkUnitKerja.trim()) set.add(a.pppkUnitKerja.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [effectiveAssignments]);
+
   // Filtered assignments (strictly scoped by active role)
   const filtered = useMemo(() => {
     return (effectiveAssignments || []).filter(a => {
@@ -71,8 +83,7 @@ export const PPPKRiwayatPenilaianTab: React.FC<PPPKRiwayatPenilaianTabProps> = (
         if (!activePegawai) return false;
         if (!isSameNip(a.pppkDinilaiId, activePegawai.nip) && !isSameNip(a.pppkNip, activePegawai.nip)) return false;
       } else if (activeRole === 'PEJABAT_PENILAI') {
-        if (!activePegawai) return false;
-        if (!isSameNip(a.pejabatPenilaiId, activePegawai.nip) && !isSameNip(a.pejabatPenilaiNip, activePegawai.nip)) return false;
+        if (!isPejabatSubordinateAssignment(a, activePegawai)) return false;
       } else if (activeRole === 'REKAN_PNS' || activeRole === 'PNS_PENILAI') {
         if (!activePegawai) return false;
         if (!isSameNip(a.rekanPnsId, activePegawai.nip) && !isSameNip(a.rekanPnsNip, activePegawai.nip)) return false;
@@ -85,16 +96,22 @@ export const PPPKRiwayatPenilaianTab: React.FC<PPPKRiwayatPenilaianTabProps> = (
       const matchYear = filterYear === 'ALL' || (itemYear ? itemYear.toString() === filterYear : false);
       const matchSem = filterSemester === 'ALL' || a.semester === filterSemester;
       const matchStatus = filterStatus === 'ALL' || a.status === filterStatus;
+      const matchUnit =
+        activeRole !== 'ADMIN' ||
+        filterUnit === 'ALL' ||
+        isSameUnitKerja(a.pppkUnitKerja, filterUnit) ||
+        a.pppkUnitKerja === filterUnit;
       const matchSearch =
         isPppkRole ||
-        !searchQuery ||
-        (a.pppkNama || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (a.pppkNip || '').includes(searchQuery) ||
-        (a.pejabatPenilaiNama || '').toLowerCase().includes(searchQuery.toLowerCase());
+        matchesNameOrNipQuery(searchQuery, a.pppkNama, a.pppkNip, [
+          a.pejabatPenilaiNama,
+          a.pejabatPenilaiNip,
+          a.pppkUnitKerja
+        ]);
 
-      return matchYear && matchSem && matchStatus && matchSearch;
+      return matchYear && matchSem && matchStatus && matchUnit && matchSearch;
     });
-  }, [effectiveAssignments, filterYear, filterSemester, filterStatus, searchQuery, activeRole, isPppkRole, activePegawai]);
+  }, [effectiveAssignments, filterYear, filterSemester, filterStatus, filterUnit, searchQuery, activeRole, isPppkRole, activePegawai]);
 
   const handleOpenReport = (assignmentId?: string) => {
     if (onNavigateReport) {
@@ -168,15 +185,32 @@ export const PPPKRiwayatPenilaianTab: React.FC<PPPKRiwayatPenilaianTabProps> = (
             <option value="MENUNGGU_VERIFIKASI">MENUNGGU VERIFIKASI</option>
           </select>
 
+          {/* Unit Kerja Filter (Admin Only) */}
+          {activeRole === 'ADMIN' && availableUnits.length > 0 && (
+            <select
+              value={filterUnit}
+              onChange={(e) => setFilterUnit(e.target.value)}
+              className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 focus:ring-2 focus:ring-slate-500 max-w-[200px]"
+            >
+              <option value="ALL">Semua Unit Kerja</option>
+              {availableUnits.map(u => (
+                <option key={u} value={u}>{u}</option>
+              ))}
+            </select>
+          )}
+
           {/* Search (hidden for PPPK individual view) */}
           {!isPppkRole && (
-            <input
-              type="text"
-              placeholder="Cari Pegawai / Pejabat..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-slate-500 w-44"
-            />
+            <div className="relative">
+              <i className="bi bi-search absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+              <input
+                type="text"
+                placeholder="Ketik Nama atau NIP..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-slate-500 w-48"
+              />
+            </div>
           )}
         </div>
       </div>
@@ -255,6 +289,7 @@ export const PPPKRiwayatPenilaianTab: React.FC<PPPKRiwayatPenilaianTabProps> = (
                       <td className="py-3 px-4">
                         <div className="font-bold text-slate-900">{a.pppkNama}</div>
                         <div className="text-[11px] text-slate-500 font-mono">NIP: {a.pppkNip}</div>
+                        {a.pppkUnitKerja && <div className="text-[10px] text-slate-500 truncate max-w-[200px]">{a.pppkUnitKerja}</div>}
                       </td>
                       <td className="py-3 px-4">
                         <div className="font-semibold text-slate-800">{a.pejabatPenilaiNama}</div>

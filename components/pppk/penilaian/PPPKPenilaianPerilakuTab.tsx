@@ -14,8 +14,10 @@ import {
   savePenilaianPerilakuDoc,
   getPenugasanPenilaiList,
   getMasterPeriods,
-  isSameNip
+  isSameNip,
+  isPejabatSubordinateAssignment
 } from '../../../services/pppkPenilaianModuleService';
+import { SearchableAssignmentSelect } from './SearchablePegawaiSelect';
 
 interface PPPKPenilaianPerilakuTabProps {
   activeRole: SimRole;
@@ -105,7 +107,7 @@ export const PPPKPenilaianPerilakuTab: React.FC<PPPKPenilaianPerilakuTabProps> =
       return list.filter(a => a && (isSameNip(a.rekanPppkId, activePegawai.nip) || isSameNip(a.rekanPppkNip, activePegawai.nip)));
     }
     if (activeRole === 'PEJABAT_PENILAI') {
-      return list.filter(a => a && (isSameNip(a.pejabatPenilaiId, activePegawai.nip) || isSameNip(a.pejabatPenilaiNip, activePegawai.nip)));
+      return list.filter(a => isPejabatSubordinateAssignment(a, activePegawai));
     }
     if (activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK') {
       return list.filter(a => a && (isSameNip(a.pppkDinilaiId, activePegawai.nip) || isSameNip(a.pppkNip, activePegawai.nip)));
@@ -311,24 +313,20 @@ export const PPPKPenilaianPerilakuTab: React.FC<PPPKPenilaianPerilakuTabProps> =
             Penilaian Perilaku Kerja PPPK (360°)
           </h3>
           <p className="text-xs text-slate-600">
-            Subjek: <strong className="text-slate-900">{activeAssignment?.pppkNama || '-'}</strong> | Peran Penilai: <strong className="text-purple-700">{evaluatorRole} ({evaluatorRole === 'PEJABAT_PENILAI' ? 'Bobot 60%' : 'Bobot 20%'})</strong>
+            Subjek: <strong className="text-slate-900">{activeAssignment?.pppkNama || '-'}</strong> | Unit: <strong className="text-slate-800">{activeAssignment?.pppkUnitKerja || 'DJKI'}</strong> | Peran Penilai: <strong className="text-purple-700">{evaluatorRole} ({evaluatorRole === 'PEJABAT_PENILAI' ? 'Bobot 60%' : 'Bobot 20%'})</strong>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Subjek Selector */}
-          {relevantAssignments.length > 1 && (
-            <select
+          {/* Subjek Selector (Ketik Nama / NIP) */}
+          {relevantAssignments.length > 0 && activeRole !== 'PPPK_DINILAI' && activeRole !== 'PPPK' && (
+            <SearchableAssignmentSelect
+              assignments={relevantAssignments}
               value={currentAssignId}
-              onChange={(e) => setCurrentAssignId(e.target.value)}
-              className="px-3 py-2 bg-slate-50 rounded-xl border border-slate-300 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-purple-500"
-            >
-              {relevantAssignments.map(a => (
-                <option key={a.id} value={a.id}>
-                  {a.pppkNama}
-                </option>
-              ))}
-            </select>
+              onChange={(id) => setCurrentAssignId(id)}
+              placeholder="-- Pilih Subjek PPPK --"
+              searchPlaceholder="Ketik Nama atau NIP PPPK..."
+            />
           )}
 
           {/* Re-open / Edit button for Pejabat Penilai & Admin when document was already submitted */}

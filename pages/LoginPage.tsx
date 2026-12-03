@@ -5,6 +5,7 @@ import { fetchUsersFromSheets, fetchPegawaiFromSheets } from '../spreadsheetServ
 import { Pegawai, AdminUser } from '../types';
 import { DEFAULT_LOGO } from '../constants';
 import DatabaseConfigModal from '../components/DatabaseConfigModal';
+import { loginEvaluasiPppk } from '../services/pppkUserService';
 
 const LoginPage = () => {
   const [nip, setNip] = useState('');
@@ -96,6 +97,15 @@ const LoginPage = () => {
           };
         }
         
+        // Warm in-memory Evaluasi PPPK session token silently for Portal SDM Admin/Editor
+        const roleList = [foundUser.role, ...(foundUser.roles || [])].map(r => String(r || '').toLowerCase());
+        const isPortalAdmin = roleList.some(r =>
+          ['superadmin', 'admin sdm', 'admin', 'administrator', 'editor', 'admin perencanaan & layanan', 'admin pengelolaan karier', 'admin pengembangan kompetensi'].includes(r)
+        );
+        if (isPortalAdmin) {
+          loginEvaluasiPppk(cleanNip || foundUser.nip, cleanPassword).catch(() => {});
+        }
+
         login(foundUser);
       } else {
         const nipExists = users.some(u => (u.nip || '').replace(/\D/g, '') === cleanNip);

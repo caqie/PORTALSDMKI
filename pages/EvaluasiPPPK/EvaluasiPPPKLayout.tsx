@@ -28,6 +28,7 @@ interface EvaluasiPPPKLayoutProps {
   pendingAssignmentCount?: number;
   isSimulationActive?: boolean;
   onToggleSimulation?: () => void;
+  onOpenChangePassword?: () => void;
   children: React.ReactNode;
 }
 
@@ -48,6 +49,7 @@ export const EvaluasiPPPKLayout: React.FC<EvaluasiPPPKLayoutProps> = ({
   pendingAssignmentCount = 0,
   isSimulationActive = false,
   onToggleSimulation,
+  onOpenChangePassword,
   children
 }) => {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -133,7 +135,7 @@ export const EvaluasiPPPKLayout: React.FC<EvaluasiPPPKLayoutProps> = ({
         return {
           title: 'Pegawai PPPK yang Dinilai',
           subtitle: 'Subjek Evaluasi Kinerja & Bukti Dukung',
-          roleNote: 'Kewenangan: mengusulkan pejabat penilai, mengunggah realisasi SKP/bukti dukung & memantau hasil evaluasi.',
+          roleNote: 'Kewenangan: mengusulkan pejabat penilai/atasan langsung serta mengunggah dokumen SKP & realisasi hasil kerja.',
           headerBg: 'bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-950 border-indigo-500/30',
           sidebarBg: 'bg-slate-950 border-indigo-900/40',
           badgeBg: 'bg-indigo-500/15 text-indigo-200 border-indigo-400/30',
@@ -182,9 +184,7 @@ export const EvaluasiPPPKLayout: React.FC<EvaluasiPPPKLayoutProps> = ({
           { id: 'dashboard', label: 'Dashboard PPPK', icon: 'bi-grid-1x2-fill' },
           { id: 'penetapan-penilai', label: 'Pejabat Penilai & Atasan', icon: 'bi-person-check-fill' },
           { id: 'penilaian-hasil-kerja', label: 'Hasil Kerja & Bukti Dukung', icon: 'bi-file-earmark-arrow-up-fill' },
-          { id: 'penilaian-kehadiran', label: 'Rekapitulasi Kehadiran', icon: 'bi-calendar-check-fill' },
-          { id: 'hasil-penilaian', label: 'Hasil Evaluasi Saya', icon: 'bi-award-fill' },
-          { id: 'riwayat-penilaian', label: 'Riwayat Evaluasi Pribadi', icon: 'bi-clock-history' }
+          { id: 'penilaian-kehadiran', label: 'Rekapitulasi Kehadiran', icon: 'bi-calendar-check-fill' }
         ];
 
       case 'ADMIN':
@@ -200,6 +200,7 @@ export const EvaluasiPPPKLayout: React.FC<EvaluasiPPPKLayoutProps> = ({
           { id: 'koreksi', label: 'Persetujuan Koreksi', icon: 'bi-unlock-fill', badge: pendingCorrectionCount > 0 ? pendingCorrectionCount : null, badgeColor: 'bg-rose-500' },
           { id: 'riwayat-penilaian', label: 'Riwayat Penilaian', icon: 'bi-clock-history' },
           { id: 'laporan', label: 'Laporan & Ekspor', icon: 'bi-file-earmark-spreadsheet-fill' },
+          { id: 'manajemen-user', label: 'Manajemen User', icon: 'bi-person-gear' },
           { id: 'pengaturan-periode', label: 'Pengaturan Periode & Bobot', icon: 'bi-sliders' },
           { id: 'audit-log', label: 'Log Audit & Aktivitas', icon: 'bi-journal-text' }
         ];
@@ -426,6 +427,19 @@ export const EvaluasiPPPKLayout: React.FC<EvaluasiPPPKLayoutProps> = ({
                     <div className="px-2 py-1 text-[10px] font-black uppercase text-slate-400">
                       Peran Aktif: <span className="text-indigo-400">{roleMeta.title}</span>
                     </div>
+                    {onOpenChangePassword && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUserMenuOpen(false);
+                          onOpenChangePassword();
+                        }}
+                        className="w-full text-left px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition-colors flex items-center gap-2 cursor-pointer"
+                      >
+                        <i className="bi bi-key text-indigo-400"></i>
+                        <span>Ubah Kata Sandi</span>
+                      </button>
+                    )}
                   </div>
 
                   <div className={`pt-2 border-t border-slate-800 flex items-center ${canReturnToPortal ? 'justify-between' : 'justify-end'}`}>
@@ -613,6 +627,23 @@ export const EvaluasiPPPKLayout: React.FC<EvaluasiPPPKLayoutProps> = ({
             </div>
 
             {children}
+
+            <footer className="pt-5 pb-2 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500">
+              <p>
+                Sistem Evaluasi Kinerja PPPK · DJKI Kementerian Hukum RI · {new Date().getFullYear()}
+              </p>
+              <p>
+                Dikembangkan oleh{' '}
+                <a
+                  href="https://caqiestudio.my.id"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-indigo-600 hover:text-indigo-700 transition-colors"
+                >
+                  caqiestudio
+                </a>
+              </p>
+            </footer>
           </div>
         </main>
       </div>

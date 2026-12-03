@@ -13,8 +13,10 @@ import {
   getHasilKerjaDoc,
   getPenugasanPenilaiList,
   getMasterPeriods,
-  isSameNip
+  isSameNip,
+  isPejabatSubordinateAssignment
 } from '../../../services/pppkPenilaianModuleService';
+import { SearchableAssignmentSelect } from './SearchablePegawaiSelect';
 
 interface PPPKHasilPenilaianTabProps {
   activeRole: SimRole;
@@ -106,7 +108,7 @@ export const PPPKHasilPenilaianTab: React.FC<PPPKHasilPenilaianTabProps> = ({
     }
     if (activeRole === 'PEJABAT_PENILAI') {
       return activePegawai
-        ? list.filter(a => a && (isSameNip(a.pejabatPenilaiId, activePegawai.nip) || isSameNip(a.pejabatPenilaiNip, activePegawai.nip)))
+        ? list.filter(a => isPejabatSubordinateAssignment(a, activePegawai))
         : [];
     }
     return list;
@@ -223,23 +225,19 @@ export const PPPKHasilPenilaianTab: React.FC<PPPKHasilPenilaianTabProps> = ({
             Lembar Hasil Penilaian Kinerja PPPK
           </h3>
           <p className="text-xs text-slate-600">
-            Subjek: <strong className="text-slate-900">{activeAssignment?.pppkNama || activePegawai?.nama || '-'}</strong> | Periode {effectivePeriod?.semester} {effectivePeriod?.year}
+            Subjek: <strong className="text-slate-900">{activeAssignment?.pppkNama || activePegawai?.nama || '-'}</strong> | Unit: <strong className="text-slate-800">{activeAssignment?.pppkUnitKerja || activePegawai?.unitKerja || 'DJKI'}</strong> | Periode {effectivePeriod?.semester} {effectivePeriod?.year}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {(activeRole === 'ADMIN' || activeRole === 'PEJABAT_PENILAI') && selectableAssignments.length > 1 && (
-            <select
+          {(activeRole === 'ADMIN' || activeRole === 'PEJABAT_PENILAI') && selectableAssignments.length > 0 && (
+            <SearchableAssignmentSelect
+              assignments={selectableAssignments}
               value={currentAssignId}
-              onChange={(e) => setCurrentAssignId(e.target.value)}
-              className="px-3 py-2 bg-slate-50 rounded-xl border border-slate-300 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-blue-500"
-            >
-              {selectableAssignments.map(a => (
-                <option key={a.id} value={a.id}>
-                  {a.pppkNama} ({a.status})
-                </option>
-              ))}
-            </select>
+              onChange={(id) => setCurrentAssignId(id)}
+              placeholder="-- Pilih Subjek PPPK --"
+              searchPlaceholder="Ketik Nama atau NIP PPPK..."
+            />
           )}
 
           {(activeRole === 'ADMIN' || activeRole === 'PEJABAT_PENILAI') && activeAssignment && (

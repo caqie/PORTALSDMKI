@@ -9,8 +9,14 @@ import {
   getPenugasanPenilaiList,
   getMasterPeriods,
   isSameNip,
-  normalizeNipDigits
+  normalizeNipDigits,
+  matchesNameOrNipQuery,
+  isPejabatSubordinateAssignment,
+  isSameUnitKerja,
+  isGenericRootUnit,
+  isPegawaiInSameUnitKerja
 } from '../../../services/pppkPenilaianModuleService';
+import { getAllEmployees } from '../../../services/pppkEvaluationService';
 
 interface PPPKDashboardTabProps {
   activeRole: SimRole;
@@ -18,6 +24,7 @@ interface PPPKDashboardTabProps {
   selectedPeriod?: EvaluationPeriod | undefined;
   selectedPeriodId?: string;
   assignments?: PPPKPenugasanPenilai[];
+  allEmployees?: Pegawai[];
   onNavigateTab?: (tabKey: string, assignmentId?: string) => void;
   onRefreshData?: () => void;
   onRefreshAll?: () => void;
@@ -29,18 +36,25 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
   selectedPeriod,
   selectedPeriodId,
   assignments,
+  allEmployees,
   onNavigateTab,
   onRefreshData,
   onRefreshAll
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUnit, setSelectedUnit] = useState('ALL');
+  const [subordinateSearch, setSubordinateSearch] = useState('');
 
   const safeNavigate = (tabKey: string, assignmentId?: string) => {
     if (onNavigateTab) {
       onNavigateTab(tabKey, assignmentId);
     }
   };
+
+  const effectiveEmployees = useMemo(() => {
+    if (allEmployees && Array.isArray(allEmployees) && allEmployees.length > 0) return allEmployees;
+    return getAllEmployees() || [];
+  }, [allEmployees]);
 
   // Safe assignments list
   const allAssignments = useMemo(() => {
@@ -72,25 +86,28 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
   // Distinct units for filter
   const unitList = useMemo(() => {
     const set = new Set<string>();
-    // Defensive check and null-coalescing before calling forEach
     const safeList = Array.isArray(periodAssignments) ? periodAssignments : [];
     (safeList ?? []).forEach(a => {
       if (a?.pppkUnitKerja) set.add(a.pppkUnitKerja);
     });
-    return Array.from(set);
-  }, [periodAssignments]);
+    effectiveEmployees.forEach(e => {
+      if (e?.unitKerja && !isGenericRootUnit(e.unitKerja)) set.add(e.unitKerja);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [periodAssignments, effectiveEmployees]);
 
-  // Filtered by search & unit
+  // Filtered by search (Nama or NIP) & unit
   const filteredAssignments = useMemo(() => {
     const safeList = Array.isArray(periodAssignments) ? periodAssignments : [];
     return (safeList ?? []).filter(a => {
       if (!a) return false;
-      const matchUnit = selectedUnit === 'ALL' || a.pppkUnitKerja === selectedUnit;
-      const matchSearch =
-        !searchQuery ||
-        (a.pppkNama && a.pppkNama.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (a.pppkNip && a.pppkNip.includes(searchQuery)) ||
-        (a.pejabatPenilaiNama && a.pejabatPenilaiNama.toLowerCase().includes(searchQuery.toLowerCase()));
+      const matchUnit = selectedUnit === 'ALL' || isSameUnitKerja(a.pppkUnitKerja, selectedUnit) || a.pppkUnitKerja === selectedUnit;
+      const matchSearch = matchesNameOrNipQuery(searchQuery, a.pppkNama, a.pppkNip, [
+        a.pejabatPenilaiNama,
+        a.pejabatPenilaiNip,
+        a.pppkUnitKerja,
+        a.pppkJabatan
+      ]);
       return matchUnit && matchSearch;
     });
   }, [periodAssignments, selectedUnit, searchQuery]);
@@ -108,12 +125,34 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
     return { total, menunggu, dalamPenilaian, finalCount, disetujui, progress };
   }, [periodAssignments]);
 
-  // Filter for PEJABAT PENILAI: "PPPK YANG SAYA NILAI"
+  // Filter for PEJABAT PENILAI: ONLY their subordinates / unit scope
   const myAssignedPppk = useMemo(() => {
     const list = Array.isArray(periodAssignments) ? periodAssignments : [];
     if (!activePegawai) return [];
-    return (list ?? []).filter(a => a && (isSameNip(a.pejabatPenilaiId, activePegawai.nip) || isSameNip(a.pejabatPenilaiNip, activePegawai.nip)));
-  }, [periodAssignments, activePegawai]);
+    return (list ?? []).filter(a => isPejabatSubordinateAssignment(a, activePegawai, effectiveEmployees));
+  }, [periodAssignments, activePegawai, effectiveEmployees]);
+
+  const filteredMyAssignedPppk = useMemo(() => {
+    return myAssignedPppk.filter(a =>
+      matchesNameOrNipQuery(subordinateSearch, a.pppkNama, a.pppkNip, [a.pppkJabatan, a.pppkUnitKerja])
+    );
+  }, [myAssignedPppk, subordinateSearch]);
+
+  // Unassigned PPPK in Pejabat Penilai's own Unit Kerja (strictly hidden for other units)
+  const unitUnassignedPppk = useMemo(() => {
+    if (!activePegawai || isGenericRootUnit(activePegawai.unitKerja)) return [];
+    const assignedNips = new Set(
+      periodAssignments.map(a => normalizeNipDigits(a.pppkNip || a.pppkDinilaiId)).filter(Boolean)
+    );
+    return effectiveEmployees.filter(emp => {
+      const isPppk = (emp.jenisPegawai || emp.status || '').toUpperCase().includes('PPPK');
+      if (!isPppk) return false;
+      if (isSameNip(emp.nip, activePegawai.nip)) return false;
+      if (!isPegawaiInSameUnitKerja(emp, activePegawai.unitKerja)) return false;
+      if (assignedNips.has(normalizeNipDigits(emp.nip))) return false;
+      return matchesNameOrNipQuery(subordinateSearch, emp.nama, emp.nip, [emp.jabatan, emp.unitKerja]);
+    });
+  }, [effectiveEmployees, activePegawai, periodAssignments, subordinateSearch]);
 
   // Filter for PNS PENILAI: PPPK assigned to this PNS
   const myPnsTasks = useMemo(() => {
@@ -250,13 +289,16 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  placeholder="Cari PPPK / Pejabat Penilai..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 w-52"
-                />
+                <div className="relative">
+                  <i className="bi bi-search text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+                  <input
+                    type="text"
+                    placeholder="Ketik Nama atau NIP..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 w-56"
+                  />
+                </div>
 
                 <select
                   value={selectedUnit}
@@ -388,7 +430,10 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-500 text-white">
                     Dashboard Pejabat Penilai Kinerja
                   </span>
-                  <span className="text-xs text-blue-200 font-bold">Bobot Penilaian Perilaku: 60% &bull; Hasil Kerja: 100%</span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-blue-100 border border-white/15">
+                    Unit Kerja: {activePegawai?.unitKerja || 'DJKI'}
+                  </span>
+                  <span className="text-xs text-blue-200 font-bold">Bobot Perilaku: 60% &bull; Hasil Kerja: 100%</span>
                 </div>
                 <h3 className="text-xl font-black mt-1.5">
                   Ruang Kerja Penilaian Bawahan PPPK
@@ -466,14 +511,26 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
 
             {/* Subordinates Evaluation Table */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-4 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="p-4 border-b border-slate-200 bg-slate-50 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div>
-                  <h4 className="text-sm font-black text-slate-800">Daftar PPPK yang Saya Nilai</h4>
-                  <p className="text-xs text-slate-500">Tetapkan rekan penilai 360°, nilai Rencana Hasil Kerja (RHK), isi 28 butir perilaku, dan finalisasi predikat.</p>
+                  <h4 className="text-sm font-black text-slate-800">Daftar PPPK yang Saya Nilai (Bawahan Langsung)</h4>
+                  <p className="text-xs text-slate-500">Hanya menampilkan bawahan PPPK Anda pada unit kerja terkait. Ketik Nama atau NIP untuk pencarian cepat.</p>
                 </div>
-                <span className="text-xs font-bold text-blue-700 bg-blue-50 px-3 py-1 rounded-xl border border-blue-200 self-start sm:self-center">
-                  {totalSubjek} Pegawai Dinilai
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <i className="bi bi-search text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+                    <input
+                      type="text"
+                      placeholder="Ketik Nama atau NIP bawahan..."
+                      value={subordinateSearch}
+                      onChange={(e) => setSubordinateSearch(e.target.value)}
+                      className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 w-56"
+                    />
+                  </div>
+                  <span className="text-xs font-bold text-blue-700 bg-blue-50 px-3 py-1.5 rounded-xl border border-blue-200">
+                    {filteredMyAssignedPppk.length} / {totalSubjek} Bawahan
+                  </span>
+                </div>
               </div>
 
               <div className="overflow-x-auto">
@@ -492,22 +549,26 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {myAssignedPppk.length === 0 ? (
+                    {filteredMyAssignedPppk.length === 0 ? (
                       <tr>
                         <td colSpan={9} className="py-10 px-4 text-center text-slate-500">
                           <div className="space-y-1.5">
                             <i className="bi bi-person-badge text-3xl text-slate-300 block"></i>
                             <div className="font-bold text-slate-700">
-                              Belum ada pegawai PPPK yang ditugaskan kepada {activePegawai?.nama || 'Anda'} pada {activePeriod?.name || 'periode ini'}.
+                              {subordinateSearch.trim()
+                                ? `Tidak ditemukan bawahan dengan nama/NIP "${subordinateSearch}".`
+                                : `Belum ada pegawai PPPK yang ditugaskan kepada ${activePegawai?.nama || 'Anda'} pada ${activePeriod?.name || 'periode ini'}.`}
                             </div>
                             <p className="text-[11px] text-slate-400">
-                              Pastikan Anda memilih periode yang aktif (misalnya Semester I 2026) atau menunggu PPPK mengajukan usulan Pejabat Penilai.
+                              {subordinateSearch.trim()
+                                ? 'Periksa kembali ejaan nama atau digit NIP yang dimasukkan.'
+                                : 'Pastikan Anda memilih periode aktif atau tambahkan bawahan PPPK dari unit kerja Anda melalui menu Penetapan Penilai.'}
                             </p>
                           </div>
                         </td>
                       </tr>
                     ) : (
-                      myAssignedPppk.map((a, idx) => {
+                      filteredMyAssignedPppk.map((a, idx) => {
                         let myBehaviorDoc: any = null;
                         let evalPreview: any = null;
                         try {
@@ -618,6 +679,48 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
                 </table>
               </div>
             </div>
+
+            {/* Unassigned PPPK within Pejabat Penilai's Unit Kerja */}
+            {unitUnassignedPppk.length > 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="p-4 border-b border-slate-200 bg-amber-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                      <i className="bi bi-building text-amber-600"></i>
+                      Pegawai PPPK di Unit Kerja Anda (Belum Ditugaskan)
+                    </h4>
+                    <p className="text-xs text-slate-600">
+                      Menampilkan pegawai PPPK pada <strong>{activePegawai?.unitKerja}</strong> yang belum memiliki penugasan evaluasi di periode ini.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => safeNavigate('penetapan-penilai')}
+                    className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer self-start sm:self-center"
+                  >
+                    + Tambah Penugasan Bawahan
+                  </button>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {unitUnassignedPppk.map(emp => (
+                    <div key={emp.nip} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50 text-xs">
+                      <div>
+                        <div className="font-bold text-slate-900">{emp.nama}</div>
+                        <div className="text-[11px] font-mono text-slate-500">NIP: {emp.nip}</div>
+                        <div className="text-[11px] text-slate-600">{emp.jabatan} &bull; {emp.unitKerja}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => safeNavigate('penetapan-penilai')}
+                        className="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 font-bold text-xs cursor-pointer self-start sm:self-center"
+                      >
+                        Tetapkan Sebagai Bawahan &rarr;
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         );
       })()}
@@ -672,7 +775,7 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
                   <div>
                     <div className="font-black text-amber-950">Pejabat Penilai / Atasan Langsung Belum Ditetapkan</div>
                     <p className="mt-0.5 text-amber-800">
-                      Anda belum memilih atau memiliki Pejabat Penilai Kinerja pada periode <strong>{activePeriod?.name || 'ini'}</strong>. Silakan ajukan Pejabat Penilai / Atasan Langsung Anda agar proses penilaian 360° dapat berjalan.
+                      Anda belum memilih atau memiliki Pejabat Penilai Kinerja pada periode <strong>{activePeriod?.name || 'ini'}</strong>. Silakan ajukan Pejabat Penilai / Atasan Langsung Anda agar proses evaluasi kinerja dapat berjalan.
                     </p>
                   </div>
                 </div>
@@ -686,8 +789,8 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
               </div>
             )}
 
-            {/* Checklist Progress Tahapan Penilaian */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            {/* Checklist Progress Tahapan Penilaian (Hanya Pejabat Penilai & RHK/Bukti Dukung) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               
               {/* Step 1: Pejabat Penilai */}
               <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2 flex flex-col justify-between">
@@ -747,55 +850,6 @@ export const PPPKDashboardTab: React.FC<PPPKDashboardTabProps> = ({
                   className="text-[11px] font-bold text-blue-600 hover:underline flex items-center gap-1 pt-1 cursor-pointer"
                 >
                   Kelola RHK & Bukti &rarr;
-                </button>
-              </div>
-
-              {/* Step 3: Tim Rekan Kerja 360 */}
-              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2 flex flex-col justify-between">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-black text-slate-500 uppercase">3. Tim Penilai 360°</span>
-                    <span className={`text-lg ${mySelfAssignment?.rekanPnsNama && mySelfAssignment?.rekanPppkNama ? 'text-emerald-500' : 'text-slate-400'}`}>
-                      <i className={`bi ${mySelfAssignment?.rekanPnsNama && mySelfAssignment?.rekanPppkNama ? 'bi-check-circle-fill' : 'bi-people'}`}></i>
-                    </span>
-                  </div>
-                  {mySelfAssignment?.rekanPnsNama || mySelfAssignment?.rekanPppkNama ? (
-                    <div className="space-y-1 text-[11px]">
-                      <div className="font-bold text-slate-800 truncate">PNS: {mySelfAssignment.rekanPnsNama || '-'}</div>
-                      <div className="font-bold text-slate-800 truncate">PPPK: {mySelfAssignment.rekanPppkNama || '-'}</div>
-                    </div>
-                  ) : (
-                    <p className="text-xs font-semibold text-slate-500">Belum ditetapkan oleh Pejabat Penilai</p>
-                  )}
-                </div>
-                <button
-                  onClick={() => safeNavigate('penetapan-penilai')}
-                  className="text-[11px] font-bold text-teal-700 hover:underline flex items-center gap-1 pt-1 cursor-pointer"
-                >
-                  Lihat Susunan Penilai &rarr;
-                </button>
-              </div>
-
-              {/* Step 4: Hasil & Finalisasi */}
-              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2 flex flex-col justify-between">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-black text-slate-500 uppercase">4. Hasil & Finalisasi</span>
-                    <span className={`text-lg ${mySelfAssignment?.status === 'FINAL' ? 'text-emerald-500' : 'text-amber-500'}`}>
-                      <i className={`bi ${mySelfAssignment?.status === 'FINAL' ? 'bi-award-fill' : 'bi-clock-fill'}`}></i>
-                    </span>
-                  </div>
-                  <p className="text-xs font-bold text-slate-800">
-                    {mySelfAssignment
-                      ? (mySelfAssignment.status === 'FINAL' ? 'Selesai & Difinalisasi' : mySelfAssignment.status.replace(/_/g, ' '))
-                      : 'Menunggu Penetapan Penilai'}
-                  </p>
-                </div>
-                <button
-                  onClick={() => safeNavigate('hasil-penilaian', mySelfAssignment?.id)}
-                  className="text-[11px] font-bold text-amber-700 hover:underline flex items-center gap-1 pt-1 cursor-pointer"
-                >
-                  Cek Lembar Hasil &rarr;
                 </button>
               </div>
 

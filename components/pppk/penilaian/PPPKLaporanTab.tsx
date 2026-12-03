@@ -9,8 +9,11 @@ import { SimRole } from './RoleAndPeriodSelectorBar';
 import {
   calculateEvaluasiAkhir,
   getPenugasanPenilaiList,
-  getMasterPeriods
+  getMasterPeriods,
+  isSameNip,
+  isPejabatSubordinateAssignment
 } from '../../../services/pppkPenilaianModuleService';
+import { SearchableAssignmentSelect } from './SearchablePegawaiSelect';
 import {
   exportPPPKEvaluasiKinerjaPDF,
   exportPPPKPerilakuKerjaPDF,
@@ -64,33 +67,58 @@ export const PPPKLaporanTab: React.FC<PPPKLaporanTabProps> = ({
   const periodAssignments = useMemo(() => {
     const list = effectiveAssignments || [];
     if (!effectivePeriod) return list;
-    const filtered = list.filter(a => a && a.periodeId === effectivePeriod.id);
-    return filtered.length > 0 ? filtered : list;
+    return list.filter(a => a && a.periodeId === effectivePeriod.id);
   }, [effectiveAssignments, effectivePeriod]);
 
+  const isPppkRole = activeRole === 'PPPK_DINILAI' || activeRole === 'PPPK';
   const targetSelectedId = preselectedAssignmentId || selectedAssignmentId;
+
+  const selectableAssignments = useMemo(() => {
+    const list = periodAssignments || [];
+    if (activeRole === 'ADMIN') return list;
+    if (!activePegawai) return [];
+    if (isPppkRole) {
+      return list.filter(a => a && (isSameNip(a.pppkDinilaiId, activePegawai.nip) || isSameNip(a.pppkNip, activePegawai.nip)));
+    }
+    if (activeRole === 'PEJABAT_PENILAI') {
+      return list.filter(a => isPejabatSubordinateAssignment(a, activePegawai));
+    }
+    if (activeRole === 'PNS_PENILAI' || activeRole === 'REKAN_PNS') {
+      return list.filter(a => a && (isSameNip(a.rekanPnsId, activePegawai.nip) || isSameNip(a.rekanPnsNip, activePegawai.nip)));
+    }
+    if (activeRole === 'PPPK_PENILAI' || activeRole === 'REKAN_PPPK') {
+      return list.filter(a => a && (isSameNip(a.rekanPppkId, activePegawai.nip) || isSameNip(a.rekanPppkNip, activePegawai.nip)));
+    }
+    return [];
+  }, [periodAssignments, activeRole, activePegawai, isPppkRole]);
 
   // Active target assignment
   const defaultAssign = useMemo(() => {
-    const list = periodAssignments || [];
+    if (isPppkRole) return selectableAssignments[0];
     if (targetSelectedId) {
-      return list.find(a => a && a.id === targetSelectedId) || list[0];
+      return selectableAssignments.find(a => a && a.id === targetSelectedId) || selectableAssignments[0];
     }
-    return list[0];
-  }, [periodAssignments, targetSelectedId]);
+    return selectableAssignments[0];
+  }, [selectableAssignments, targetSelectedId, isPppkRole]);
 
   const [currentAssignId, setCurrentAssignId] = useState<string>(defaultAssign?.id || '');
 
   React.useEffect(() => {
-    if (defaultAssign?.id && !currentAssignId) {
-      setCurrentAssignId(defaultAssign.id);
+    if (isPppkRole) {
+      setCurrentAssignId(defaultAssign?.id || '');
+      return;
     }
-  }, [defaultAssign?.id]);
+    if (targetSelectedId && selectableAssignments.some(a => a.id === targetSelectedId)) {
+      setCurrentAssignId(targetSelectedId);
+    } else if (!selectableAssignments.some(a => a.id === currentAssignId)) {
+      setCurrentAssignId(defaultAssign?.id || '');
+    }
+  }, [defaultAssign?.id, targetSelectedId, isPppkRole, activePegawai?.nip, effectivePeriod?.id, selectableAssignments]);
 
   const activeAssignment = useMemo(() => {
-    const list = periodAssignments || [];
-    return list.find(a => a && a.id === currentAssignId) || defaultAssign;
-  }, [periodAssignments, currentAssignId, defaultAssign]);
+    if (isPppkRole) return defaultAssign;
+    return selectableAssignments.find(a => a && a.id === currentAssignId) || defaultAssign;
+  }, [selectableAssignments, currentAssignId, defaultAssign, isPppkRole]);
 
   // Active report type: 'DOC1' | 'DOC2' | 'DOC3' | 'BUNDLE'
   const [reportType, setReportType] = useState<'DOC1' | 'DOC2' | 'DOC3' | 'BUNDLE'>('DOC1');
@@ -261,31 +289,28 @@ export const PPPKLaporanTab: React.FC<PPPKLaporanTabProps> = ({
             Pusat Cetak Dokumen & Ekspor PDF Resmi
           </h3>
           <p className="text-xs text-slate-600">
-            Tampilan cetak dan file PDF dihasilkan sesuai format standar resmi Permenpan RB Nomor 6 Tahun 2022.
+            Format Permenpan RB No. 6 Tahun 2022 {activeAssignment ? `• Subjek: ${activeAssignment.pppkNama} (${activeAssignment.pppkUnitKerja || 'DJKI'})` : ''}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Subjek Selector */}
-          {periodAssignments.length > 1 && (
-            <select
+          {/* Subjek Selector (Ketik Nama / NIP) */}
+          {!isPppkRole && selectableAssignments.length > 0 && (
+            <SearchableAssignmentSelect
+              assignments={selectableAssignments}
               value={currentAssignId}
-              onChange={(e) => setCurrentAssignId(e.target.value)}
-              className="px-3 py-2 bg-slate-50 rounded-xl border border-slate-300 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-blue-500"
-            >
-              {periodAssignments.map(a => (
-                <option key={a.id} value={a.id}>
-                  {a.pppkNama} ({a.status})
-                </option>
-              ))}
-            </select>
+              onChange={(id) => setCurrentAssignId(id)}
+              placeholder="-- Pilih Subjek PPPK --"
+              searchPlaceholder="Ketik Nama atau NIP PPPK..."
+            />
           )}
 
           {/* Action Buttons */}
           <button
             type="button"
+            disabled={!activeAssignment}
             onClick={handleExportExcel}
-            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs border border-slate-300 transition-all flex items-center gap-1.5"
+            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed text-slate-800 font-bold text-xs border border-slate-300 transition-all flex items-center gap-1.5"
           >
             <i className="bi bi-file-earmark-excel-fill text-emerald-600"></i>
             Excel
@@ -293,8 +318,9 @@ export const PPPKLaporanTab: React.FC<PPPKLaporanTabProps> = ({
 
           <button
             type="button"
+            disabled={!activeAssignment}
             onClick={handleDownloadPdf}
-            className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black text-xs transition-all shadow-md shadow-red-900/20 flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-xs transition-all shadow-md shadow-red-900/20 flex items-center gap-1.5"
           >
             <i className="bi bi-file-earmark-pdf-fill"></i>
             Unduh PDF Resmi
@@ -302,14 +328,30 @@ export const PPPKLaporanTab: React.FC<PPPKLaporanTabProps> = ({
 
           <button
             type="button"
+            disabled={!activeAssignment}
             onClick={handlePrint}
-            className="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-black text-xs transition-all shadow-md shadow-blue-900/20 flex items-center gap-1.5"
+            className="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-xs transition-all shadow-md shadow-blue-900/20 flex items-center gap-1.5"
           >
             <i className="bi bi-printer-fill"></i>
             Cetak Dokumen
           </button>
         </div>
       </div>
+
+      {!activeAssignment ? (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-10 text-center space-y-3">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-2xl">
+            <i className="bi bi-file-earmark-text"></i>
+          </div>
+          <h4 className="text-base font-black text-slate-900">
+            Dokumen Evaluasi Kinerja Belum Tersedia
+          </h4>
+          <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+            Belum ada penugasan penilaian PPPK yang sesuai dengan hak akses dan periode terpilih ({effectivePeriod?.semester} {effectivePeriod?.year}).
+          </p>
+        </div>
+      ) : (
+        <>
 
       {/* Report Switcher Tabs (Hidden during print) */}
       <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -1183,6 +1225,8 @@ export const PPPKLaporanTab: React.FC<PPPKLaporanTabProps> = ({
         )}
 
       </div>
+        </>
+      )}
 
     </div>
   );
